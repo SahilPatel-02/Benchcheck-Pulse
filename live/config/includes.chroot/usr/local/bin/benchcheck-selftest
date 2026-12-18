@@ -1,0 +1,30 @@
+#!/bin/sh
+# Boot self-test, used by the automated virtual-machine check (tests/vm-boot-test.sh).
+# It only runs inside a virtual machine (see benchcheck-selftest.service), never on a real unit.
+# It waits for the backend, calls a few API endpoints and prints one result line on the
+# first serial port, which the VM check reads from outside:
+#   BENCHCHECK-SELFTEST PASS ...   or   BENCHCHECK-SELFTEST FAIL <reason>
+OUT=/dev/ttyS0
+API=http://127.0.0.1:8080
+say() { echo "BENCHCHECK-SELFTEST $*" > "$OUT"; echo "BENCHCHECK-SELFTEST $*"; }
+
+i=0
+until curl -sf "$API/api/battery" >/dev/null; do
+  i=$((i + 1))
+  [ $i -ge 120 ] && { say "FAIL backend did not answer within 60 s"; exit 1; }
+  sleep 0.5
+done
+echo "backend answered after $((i / 2)) s" > "$OUT"
+
+fail=""
+check() {  # check <name> <path> <text that must appear in the answer>
+  body=$(curl -sf --max-time 60 "$API$2") || { fail="$fail $1(no answer)"; return; }
+  echo "$1: $(echo "$body" | head -c 600)" > "$OUT"
+  case "$body" in *"$3"*) ;; *) fail="$fail $1(missing '$3')" ;; esac
+}
+check page    /                   "<html"
+check summary /api/summary        '"dmi"'
+check storage /api/storage        'BCTEST01'          # the VM's fake internal NVMe drive
+check report  /api/report/target  'BCREPORTS'         # the stick's report partition was found
+
+if [ -z "$fail" ]; then say "PASS"; else say "FAIL$fail"; exit 1; fi

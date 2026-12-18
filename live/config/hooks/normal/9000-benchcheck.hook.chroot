@@ -2,8 +2,10 @@
 # Runs inside the image while it is being built.
 set -e
 
-chmod 0755 /usr/local/bin/benchcheck-kiosk
+chmod 0755 /usr/local/bin/benchcheck-kiosk /usr/local/bin/benchcheck-selftest
 systemctl enable benchcheck.service
+# Only runs inside a virtual machine (automated boot check), never on a real unit.
+systemctl enable benchcheck-selftest.service
 systemctl enable bluetooth.service || true
 systemctl enable ModemManager.service || true
 

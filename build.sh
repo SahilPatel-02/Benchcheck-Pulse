@@ -38,9 +38,9 @@ find "$APP" -name '__pycache__' -prune -exec rm -rf {} +
 
 # Files edited on Windows may have CRLF line endings, which break shell scripts.
 find "$WORK/auto" "$WORK/config" -type f \( -name '*.sh' -o -name '*.chroot' -o -name '*.conf' -o -name '*.service' \
-  -o -name '*.py' -o -name '*.yaml' -o -name '*.json' -o -name '.bash_profile' -o -name 'benchcheck-kiosk' \
+  -o -name '*.py' -o -name '*.yaml' -o -name '*.json' -o -name '.bash_profile' -o -name 'benchcheck-kiosk' -o -name 'benchcheck-selftest' \
   -o -path '*/auto/*' \) -exec sed -i 's/\r$//' {} +
-chmod +x auto/* config/hooks/normal/*.hook.chroot config/includes.chroot/usr/local/bin/benchcheck-kiosk
+chmod +x auto/* config/hooks/normal/*.hook.chroot config/includes.chroot/usr/local/bin/benchcheck-*
 
 echo "==> Building the live system ($DIST)"
 lb config
