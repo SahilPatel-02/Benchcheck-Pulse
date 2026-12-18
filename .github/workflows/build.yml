@@ -1,0 +1,29 @@
+# Builds the BenchCheck USB image in the cloud. Download it from the run's "Artifacts" section.
+name: build-image
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+      options: --privileged
+    steps:
+      - run: apt-get update && apt-get install -y git live-build xorriso dosfstools mtools ca-certificates
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: |
+          apt-get install -y python3-pytest python3-yaml python3-jinja2
+          python3 -m pytest -q tests
+      - name: Build image
+        run: ./build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchcheck-iso
+          path: |
+            dist/benchcheck.iso
+            dist/benchcheck.iso.sha256
+          compression-level: 0

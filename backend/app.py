@@ -1,0 +1,148 @@
+"""BenchCheck backend: serves the dashboard UI and reads the hardware.
+
+Run (as root, on the unit):  python3 -m uvicorn backend.app:app --host 127.0.0.1 --port 8080
+"""
+import asyncio
+import subprocess
+from pathlib import Path
+
+from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.staticfiles import StaticFiles
+
+from . import profiles, report
+from .probes import battery, input_events, leds, radios, storage, sysinfo, usb_ports
+
+UI_DIR = Path(__file__).resolve().parent.parent / "ui"
+
+app = FastAPI(title="BenchCheck")
+_usb = None
+_cache = {}
+
+
+@app.on_event("startup")
+def _start():
+    global _usb
+    _usb = usb_ports.Tracker()
+
+
+def _system():
+    if "system" not in _cache:  # DMI/CPU/RAM do not change while booted
+        _cache["system"] = sysinfo.collect()
+    return _cache["system"]
+
+
+@app.get("/api/summary")
+async def summary():
+    system = await asyncio.to_thread(_system)
+    return {
+        "system": system,
+        "profile": profiles.match(system["dmi"]),
+        "battery": battery.collect(),
+        "inputs": input_events.list_devices(),
+        "leds": leds.collect(),
+        "rfkill": radios.rfkill(),
+        "wifi": radios.wifi_interfaces(),
+    }
+
+
+@app.get("/api/battery")
+def get_battery():
+    return battery.collect()
+
+
+@app.get("/api/storage")
+async def get_storage():
+    _cache["storage"] = await asyncio.to_thread(storage.collect)
+    return _cache["storage"]
+
+
+@app.get("/api/displays")
+def get_displays():
+    return sysinfo.displays()
+
+
+@app.get("/api/inputs")
+def get_inputs():
+    return input_events.list_devices()
+
+
+@app.post("/api/backlight")
+def set_backlight(body: dict = Body(...)):
+    if not leds.set_screen(str(body.get("name")), float(body.get("percent", 100))):
+        raise HTTPException(400, "could not set screen brightness")
+    return {"ok": True}
+
+
+@app.post("/api/kbd-backlight")
+def set_kbd_backlight(body: dict = Body(...)):
+    if not leds.set_keyboard(str(body.get("name")), int(body.get("level", 0))):
+        raise HTTPException(400, "could not set keyboard backlight")
+    return {"ok": True}
+
+
+@app.get("/api/usb")
+def get_usb():
+    return _usb.state()
+
+
+@app.post("/api/usb/reset")
+def reset_usb():
+    _usb.reset()
+    return _usb.state()
+
+
+@app.get("/api/radios/{which}")
+async def get_radio(which: str):
+    fn = {"wifi": radios.wifi_scan, "bluetooth": radios.bluetooth_scan,
+          "wwan": radios.wwan, "gps": radios.gps, "rfkill": radios.rfkill,
+          "ethernet": radios.ethernet}.get(which)
+    if fn is None:
+        raise HTTPException(404)
+    return await asyncio.to_thread(fn)
+
+
+@app.get("/api/report/target")
+async def report_target():
+    return await asyncio.to_thread(report.find_target)
+
+
+@app.post("/api/report")
+async def save_report(payload: dict = Body(...)):
+    system = await asyncio.to_thread(_system)
+    stor = _cache.get("storage") or await asyncio.to_thread(storage.collect)
+    return await asyncio.to_thread(report.save, payload, system, battery.collect(), stor,
+                                   profiles.match(system["dmi"]))
+
+
+@app.post("/api/power/{action}")
+def power(action: str):
+    if action not in ("poweroff", "reboot"):
+        raise HTTPException(404)
+    subprocess.Popen(["systemctl", action])
+    return {"ok": True}
+
+
+@app.websocket("/ws/keyboard")
+async def ws_keyboard(ws: WebSocket):
+    """Streams raw key events; key devices stay grabbed until the socket closes."""
+    await ws.accept()
+    session = input_events.KeySession()
+    await ws.send_json({"t": "devices", "devices": [d.name for d in session.devices]})
+
+    async def pump():
+        async for ev in session.events():
+            await ws.send_json(ev)
+
+    task = asyncio.create_task(pump())
+    try:
+        while True:
+            if await ws.receive_text() == "release":
+                session.ungrab()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        task.cancel()
+        session.close()
+
+
+app.mount("/", StaticFiles(directory=UI_DIR, html=True), name="ui")

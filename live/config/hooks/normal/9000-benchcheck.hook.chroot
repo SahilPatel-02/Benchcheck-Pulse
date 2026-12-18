@@ -1,0 +1,16 @@
+#!/bin/sh
+# Runs inside the image while it is being built.
+set -e
+
+chmod 0755 /usr/local/bin/benchcheck-kiosk
+systemctl enable benchcheck.service
+systemctl enable bluetooth.service || true
+systemctl enable ModemManager.service || true
+
+# Never sleep or hibernate in the middle of a test.
+systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+
+# Keep the image small.
+rm -rf /usr/share/doc/* /usr/share/man/* /var/cache/apt/archives/*.deb
+find /opt/benchcheck -name '__pycache__' -prune -exec rm -rf {} +
+python3 -m compileall -q /opt/benchcheck/backend || true

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>BenchCheck</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <div class="unit">
+    <div id="unit-model">Detecting unit…</div>
+    <div id="unit-sub" class="muted"></div>
+  </div>
+  <div class="actions">
+    <button id="btn-rescan" title="Detect devices again (after docking a keyboard, for example)">Rescan</button>
+    <button id="btn-grade" class="primary">Grade &amp; Save</button>
+    <button id="btn-reboot">Reboot</button>
+    <button id="btn-off" class="danger">Shut down</button>
+  </div>
+</header>
+<div id="notes" class="banner" hidden></div>
+<main id="tiles"></main>
+<div id="modal-root"></div>
+<script src="app.js"></script>
+<script src="tests.js"></script>
+</body>
+</html>

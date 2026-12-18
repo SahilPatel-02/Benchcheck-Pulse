@@ -1,0 +1,14 @@
+name: Panasonic Toughbook CF-31 (13" rugged laptop)
+match: ['CF-?31']
+form_factor: laptop
+expect:
+  keyboard: yes
+  touchpad: yes
+  touchscreen: optional      # resistive single-touch on most units
+  pen: no
+  batteries_min: 1           # second pack optional in the media bay
+checklist_extra:
+  - Carry handle OK
+  - Media bay / drive caddy OK
+  - Lid latch OK
+notes: "The touchscreen is usually resistive: test with a stylus or fingernail, single touch only."

@@ -1,0 +1,15 @@
+name: Panasonic Toughpad FZ-M1 (7" tablet)
+match: ['FZ-?M1']
+form_factor: tablet
+expect:
+  keyboard: no
+  touchpad: no
+  touchscreen: yes
+  pen: optional
+  batteries_min: 1
+  cameras: optional
+tiles: [system, battery, storage, touch, screen, camera, audio, ports, radios]
+checklist_extra:
+  - Expansion area (barcode / smart card) OK
+  - Battery latch OK
+  - Tablet buttons OK

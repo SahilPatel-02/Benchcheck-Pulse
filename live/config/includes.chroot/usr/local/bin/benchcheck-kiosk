@@ -1,0 +1,39 @@
+#!/bin/sh
+# Starts the full-screen dashboard: cage (a Wayland kiosk compositor) running Chromium.
+# Called in a loop from ~/.bash_profile on tty1, so closing it just restarts it.
+# If the GPU driver fails (cage exits within a few seconds), the next attempt
+# falls back to software rendering, which works on any display, just slower.
+
+STATE=/tmp/benchcheck-kiosk-failures
+FAILS=$(cat "$STATE" 2>/dev/null || echo 0)
+
+# Wait for the backend (up to 30 s).
+i=0
+while [ $i -lt 60 ] && ! curl -sf http://127.0.0.1:8080/api/battery >/dev/null; do
+  sleep 0.5; i=$((i + 1))
+done
+
+EXTRA=""
+if [ "$FAILS" -ge 2 ]; then
+  export WLR_RENDERER=pixman
+  EXTRA="--disable-gpu"
+fi
+export WLR_NO_HARDWARE_CURSORS=1
+export XDG_SESSION_TYPE=wayland
+
+START=$(date +%s)
+cage -s -- chromium \
+  --kiosk --ozone-platform=wayland --no-first-run --noerrdialogs \
+  --disable-session-crashed-bubble --disable-infobars --disable-translate \
+  --disable-features=TranslateUI,OverscrollHistoryNavigation \
+  --overscroll-history-navigation=0 --disable-pinch \
+  --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required \
+  --touch-events=enabled --password-store=basic \
+  --user-data-dir=/tmp/benchcheck-chromium $EXTRA \
+  http://127.0.0.1:8080/
+
+if [ $(( $(date +%s) - START )) -lt 8 ]; then
+  echo $((FAILS + 1)) > "$STATE"
+else
+  echo 0 > "$STATE"
+fi

@@ -1,0 +1,14 @@
+name: Panasonic Toughbook CF-20 (10" detachable)
+match: ['CF-?20']
+form_factor: detachable
+expect:
+  keyboard: detachable
+  touchpad: detachable
+  touchscreen: yes
+  pen: optional
+  batteries_min: 1           # tablet pack + keyboard-base pack when docked
+checklist_extra:
+  - Keyboard release latch OK
+  - Tablet-to-keyboard connector OK
+  - Stylus present
+notes: "With the keyboard docked, both the tablet and base batteries should be listed."

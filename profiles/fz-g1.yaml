@@ -1,0 +1,16 @@
+name: Panasonic Toughpad FZ-G1 (10" tablet)
+match: ['FZ-?G1']
+form_factor: tablet
+expect:
+  keyboard: no
+  touchpad: no
+  touchscreen: yes
+  pen: optional              # digitizer-pen configurations only
+  batteries_min: 1
+  cameras: optional
+tiles: [system, battery, storage, touch, screen, camera, audio, ports, radios]
+checklist_extra:
+  - Port covers / hinges OK
+  - Tablet buttons (A1, A2, power, volume) OK
+  - Stylus / tether present
+notes: "No keyboard: use the touch tiles. Front buttons show up in the Keyboard test under Other keys if you open it from the menu."

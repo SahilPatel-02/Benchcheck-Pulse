@@ -1,0 +1,12 @@
+name: Dell Latitude Rugged laptop
+match: ['Latitude (5404|5414|5420|5424|5430|7404|7414|7424|7330) Rugged']
+form_factor: laptop
+expect:
+  keyboard: yes
+  touchpad: yes
+  touchscreen: optional
+  pen: no
+  batteries_min: 1
+checklist_extra:
+  - Port doors / seals OK
+  - Carry handle OK

@@ -1,0 +1,14 @@
+name: Dell Latitude Rugged tablet
+match: ['Latitude (7202|7212|7220|7230) Rugged']
+form_factor: tablet
+expect:
+  keyboard: optional
+  touchpad: optional
+  touchscreen: yes
+  pen: optional
+  batteries_min: 1
+  cameras: optional
+checklist_extra:
+  - Battery latches OK
+  - Port doors OK
+  - Stylus present

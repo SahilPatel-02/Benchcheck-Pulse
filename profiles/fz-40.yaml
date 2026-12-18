@@ -1,0 +1,13 @@
+name: Panasonic Toughbook FZ-40 (14" fully rugged laptop)
+match: ['FZ-?40']
+form_factor: laptop
+expect:
+  keyboard: yes
+  touchpad: yes
+  touchscreen: optional
+  pen: no
+  batteries_min: 1           # second pack optional
+checklist_extra:
+  - Expansion bays OK
+  - Port doors / seals OK
+  - Carry handle OK

@@ -1,0 +1,13 @@
+# Unconfirmed: copied from the FZ-55. Check the expect values on a real unit.
+name: Panasonic Toughbook FZ-56 (laptop)
+match: ['FZ-?56']
+form_factor: laptop
+expect:
+  keyboard: yes
+  touchpad: yes
+  touchscreen: optional
+  pen: no
+  batteries_min: 1
+checklist_extra:
+  - Expansion bays OK
+  - Carry handle OK

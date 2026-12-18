@@ -1,0 +1,133 @@
+# BenchCheck
+
+A bootable USB stick for testing and grading refurbished rugged laptops and tablets
+(Panasonic Toughbook / Toughpad, Dell Rugged, and any other x86 laptop) **without
+installing Windows**. Plug it in, pick it in the boot menu, and a touch-friendly
+dashboard appears. Nothing is installed on the unit and its drive is never written to.
+
+What it checks:
+
+| Automatic | Interactive (tech confirms Pass / Fail) |
+|---|---|
+| Model, serial, BIOS, CPU, RAM, GPU | Every keyboard key, Fn keys, keyboard backlight |
+| Battery health % per pack, cycles, charging | Trackpad: move, clicks, two-finger scroll |
+| SSD/HDD SMART health, hours, wear | Touchscreen dead zones, multi-touch, pen pressure |
+| Which input devices are fitted vs. expected | Screen colours, dead pixels, **burn-in** (grey screens), brightness |
+| | Cameras, speakers L/R, microphone |
+| | Every USB port (with speed), Ethernet link, video out |
+| | Wi-Fi, Bluetooth, LTE modem/SIM, GPS |
+| | Grade: overall / screen / case, defect checklist, notes |
+
+Saving a report is optional. It is saved as an HTML file named
+`Model_Serial_date.html` in the `REPORTS` folder on the stick's **BCREPORTS** drive,
+which you can open on any Windows PC.
+
+---
+
+## 1. Build the image (once, on your own PC)
+
+You need Linux to build it. On Windows the easiest way is WSL:
+
+1. Open **PowerShell as Administrator** and run:
+   ```
+   wsl --install -d Debian
+   ```
+   Reboot when asked. After the reboot, a Debian window opens: choose a username and password.
+2. In the Debian window, go to the project and build it:
+   ```
+   cd /mnt/c/Users/sp161/benchcheck
+   sudo ./build.sh
+   ```
+   The first build takes about 20–40 minutes because it downloads packages. Later builds are faster.
+   The result is `C:\Users\sp161\benchcheck\dist\benchcheck.iso` (about 1.5 GB).
+
+**No WSL?** Put the project on GitHub, open **Actions → build-image → Run workflow**,
+and download `benchcheck-iso` from the finished run.
+
+## 2. Write it to a USB stick
+
+Use a stick of 4 GB or more. **Everything on the stick is erased.**
+
+- **balenaEtcher** (simplest): *Flash from file* → `benchcheck.iso` → pick the stick → *Flash*.
+- **Rufus**: pick the ISO, click *Start*, and when asked choose **"Write in DD Image mode"**.
+  ISO mode drops the reports partition.
+
+After that, the stick works on any work computer. No software is needed on them.
+
+## 3. Test a unit
+
+1. Plug in the stick and power on while pressing the boot-menu key:
+   - Panasonic: **F2** opens the BIOS setup (Boot tab, or "Boot Override"). On many models **F12** or
+     **Esc** gives a one-time boot menu.
+   - Dell: **F12**.
+   - Tablets with no keyboard: open the BIOS setup with the on-screen/hardware button combination and pick the USB device.
+2. Choose the USB entry (UEFI or legacy, either works). The dashboard opens in about 30–60 seconds.
+3. Tap tiles to run tests. Tile colours: green = pass, red = fail, amber = check, grey = not tested, faded = not fitted.
+4. Docked a keyboard (CF-33, CF-20) or plugged something in? Tap **Rescan**.
+5. **Grade & Save** → choose the grades and defects → **Save report** (optional).
+6. **Shut down** when finished, then remove the stick.
+
+Tips:
+- In the keyboard test the keys are captured. Close it with **Close**, or press **Esc three times** quickly.
+- In the touch test use **Move bar** to reach the cells under the toolbar.
+- The burn-in check is the screen test's 50% and 20% grey steps.
+
+### Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Unit will not boot the stick | In the BIOS, disable **Secure Boot**, or enable **USB boot / Legacy (CSM)** on older CF-31/CF-53. |
+| Black screen or stuck after boot | Reboot and choose **"fail-safe mode"** in the stick's boot menu. The app also switches to software graphics by itself after two failed starts. |
+| Wi-Fi "hard blocked" | Turn on the unit's wireless switch, or check the BIOS wireless settings. |
+| LTE modem not found | Wait 30 s after boot and test again. Some modules are disabled in the BIOS. |
+| Report says "temporary memory" | The stick was written in Rufus ISO mode. Re-flash it in DD mode, or plug in a second USB stick and save again. |
+| Need a shell | Press **Ctrl+Alt+F2** (user `tech`, password `live`; `sudo` works). Ctrl+Alt+F1 goes back. |
+
+---
+
+## Adding or adjusting a model
+
+Models are simple text files in `profiles/`. To add one, copy a similar file and edit it:
+
+```yaml
+name: Panasonic Toughbook CF-33 (12" detachable)
+match: ['CF-?33']          # matched against the BIOS model string (shown in the System tile)
+form_factor: detachable
+expect:
+  keyboard: detachable     # yes | detachable | optional | no | auto
+  touchscreen: yes         # "yes" turns the tile red when the device is missing
+  pen: optional
+  batteries_min: 1
+checklist_extra:           # extra items on the grading checklist
+  - Keyboard dock latch OK
+notes: "Shown as a yellow banner at the top of the dashboard."
+```
+
+A unit with no matching file uses `generic.yaml` and gets a tile for everything detected.
+After editing, rebuild the image (step 1).
+
+Keyboard layouts are in `ui/layouts/` (`laptop-us.json`). Keys not in the layout still show
+under "Other keys", so a model-specific layout is optional.
+
+> The model profiles were written from general model knowledge. Check each
+> profile's `expect` values the first time you test that model, especially the FZ-56.
+
+## For developers
+
+```
+backend/        Python FastAPI service (runs as root on the unit, port 8080)
+  probes/       one module per hardware area (battery, storage, input_events, radios, …)
+  profiles.py   DMI → profile matching
+  report.py     HTML/JSON report writer
+ui/             dashboard (plain HTML/JS, no build step), tests.js = interactive tests
+profiles/       model YAML files
+live/           Debian live-build config (packages, kiosk autostart, systemd units)
+build.sh        builds dist/benchcheck.iso + BCREPORTS partition
+tests/          pytest unit tests (run on any OS)
+```
+
+Run the tests: `python -m pip install pytest pyyaml jinja2 && python -m pytest tests`
+
+Preview the UI on any PC (shows "Unknown unit" without Linux hardware):
+`pip install fastapi uvicorn pyyaml jinja2` then `python -m uvicorn backend.app:app --port 8080`
+and open http://127.0.0.1:8080.

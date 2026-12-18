@@ -1,0 +1,90 @@
+"""Model, serial, BIOS, CPU, RAM, GPU and display facts."""
+import re
+import shlex
+
+from ..util import listdir, read, run
+
+DMI_FIELDS = [
+    "sys_vendor", "product_name", "product_version", "product_serial", "product_sku",
+    "product_family", "board_vendor", "board_name", "board_version", "board_serial",
+    "bios_vendor", "bios_version", "bios_date", "chassis_type", "chassis_serial",
+]
+
+CHASSIS = {
+    "3": "Desktop", "8": "Portable", "9": "Laptop", "10": "Notebook", "14": "Sub Notebook",
+    "30": "Tablet", "31": "Convertible", "32": "Detachable",
+}
+
+
+def dmi():
+    d = {f: (read(f"/sys/class/dmi/id/{f}", "") or "") for f in DMI_FIELDS}
+    d["chassis_name"] = CHASSIS.get(d["chassis_type"], d["chassis_type"] or "Unknown")
+    return d
+
+
+def cpu():
+    txt = read("/proc/cpuinfo", "") or ""
+    models = [l.split(":", 1)[1].strip() for l in txt.splitlines() if l.startswith("model name")]
+    return {"model": models[0] if models else "Unknown", "threads": len(models)}
+
+
+def parse_dmidecode_memory(text: str):
+    modules = []
+    for block in text.split("\n\n"):
+        if "Memory Device" not in block:
+            continue
+        fields = {}
+        for line in block.splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                fields[k.strip()] = v.strip()
+        size = fields.get("Size", "")
+        if not size or "No Module" in size or size == "0":
+            continue
+        modules.append({
+            "slot": fields.get("Locator", ""),
+            "size": size,
+            "type": fields.get("Type", ""),
+            "speed": fields.get("Speed", ""),
+            "manufacturer": fields.get("Manufacturer", ""),
+            "part": fields.get("Part Number", ""),
+        })
+    return modules
+
+
+def memory():
+    total_kb = 0
+    for line in (read("/proc/meminfo", "") or "").splitlines():
+        if line.startswith("MemTotal:"):
+            total_kb = int(re.findall(r"\d+", line)[0])
+    _, out, _ = run(["dmidecode", "-t", "17"])
+    return {"total_gb": round(total_kb / 1024 / 1024, 1), "modules": parse_dmidecode_memory(out or "")}
+
+
+def gpu():
+    _, out, _ = run(["lspci", "-mm"])
+    gpus = []
+    for line in (out or "").splitlines():
+        try:
+            f = shlex.split(line)
+        except ValueError:
+            continue
+        if len(f) >= 4 and any(x in f[1] for x in ("VGA", "3D", "Display")):
+            gpus.append(f"{f[2]} {f[3]}")
+    return gpus
+
+
+def displays():
+    out = []
+    for d in listdir("/sys/class/drm"):
+        if "-" not in d:
+            continue
+        if read(f"/sys/class/drm/{d}/status") != "connected":
+            continue
+        modes = (read(f"/sys/class/drm/{d}/modes", "") or "").splitlines()
+        out.append({"connector": d.split("-", 1)[1], "resolution": modes[0] if modes else ""})
+    return out
+
+
+def collect():
+    return {"dmi": dmi(), "cpu": cpu(), "memory": memory(), "gpu": gpu(), "displays": displays()}

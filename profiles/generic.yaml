@@ -1,0 +1,33 @@
+# Fallback for any unit with no profile of its own. Model profiles inherit
+# everything here and override only what differs.
+#
+# expect values:  yes = must be present (tile turns red if missing)
+#                 optional = depends on configuration (grey "not fitted" if missing)
+#                 no = not on this model (tile hidden)
+#                 auto = show the tile if the device is detected
+name: Generic (auto-detect)
+form_factor: auto            # laptop | tablet | detachable | auto
+keyboard_layout: laptop-us   # file in ui/layouts/
+expect:
+  keyboard: auto             # yes | detachable | no | auto
+  touchpad: auto
+  touchscreen: auto
+  pen: auto
+  batteries_min: 0
+  cameras: auto
+  wwan: optional
+  gps: optional
+tiles: [system, battery, storage, keyboard, kbdlight, trackpad, touch, screen, camera, audio, ports, radios]
+checklist:
+  - Screen scratches
+  - Screen burn / image retention
+  - Pressure marks / white spots
+  - Dead or stuck pixels
+  - Backlight bleed / dim area
+  - Case cracks
+  - Scuffs / paint wear
+  - Missing screws or covers
+  - Port doors / seals damaged
+  - Keys worn / shiny / missing
+  - Hinge loose
+notes: ""

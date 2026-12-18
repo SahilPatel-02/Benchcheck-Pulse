@@ -1,0 +1,17 @@
+name: Panasonic Toughbook CF-33 (12" detachable)
+match: ['CF-?33']
+form_factor: detachable
+expect:
+  keyboard: detachable       # test with the keyboard docked; tablet works without it
+  touchpad: detachable
+  touchscreen: yes
+  pen: optional
+  batteries_min: 1           # two hot-swap packs in the tablet; tested one at a time is fine
+  cameras: optional
+checklist_extra:
+  - Keyboard dock latch OK
+  - Tablet-to-keyboard connector pins OK
+  - Both battery latches OK
+  - Stylus / tether present
+  - Hand strap present
+notes: "Dock the keyboard before the keyboard and trackpad tests. Swap battery packs to check both bays."

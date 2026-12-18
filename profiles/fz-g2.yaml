@@ -1,0 +1,15 @@
+name: Panasonic Toughbook FZ-G2 (10" tablet)
+match: ['FZ-?G2']
+form_factor: tablet
+expect:
+  keyboard: optional         # optional keyboard dock
+  touchpad: optional
+  touchscreen: yes
+  pen: optional
+  batteries_min: 1
+  cameras: optional
+checklist_extra:
+  - Expansion module / I/O module OK
+  - Battery latch OK
+  - Tablet buttons OK
+  - Stylus present

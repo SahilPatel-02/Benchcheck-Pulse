@@ -1,0 +1,436 @@
+// Interactive tests. Each TESTS[key] opens a modal or full-screen test and ends
+// with setResult(key, 'pass' | 'fail' | 'na', summary).
+'use strict';
+
+// ---------------- System / Battery / Storage (detail views) ----------------
+TESTS.system = () => {
+  const s = S.summary.system, d = s.dmi;
+  const ref = openModal({ title: 'System', body: kv([
+    ['Vendor / model', `${d.sys_vendor} ${d.product_name}`], ['Version', d.product_version], ['Serial', d.product_serial],
+    ['SKU', d.product_sku], ['Family', d.product_family], ['Board', `${d.board_vendor} ${d.board_name} ${d.board_version}`],
+    ['BIOS', `${d.bios_vendor} ${d.bios_version} (${d.bios_date})`], ['Chassis', d.chassis_name],
+    ['CPU', `${s.cpu.model} · ${s.cpu.threads} threads`],
+    ['Memory', h('div', {}, `${s.memory.total_gb} GB total`, ...s.memory.modules.map((m) => h('div', { class: 'small muted' }, `${m.slot}: ${m.size} ${m.type} ${m.speed} ${m.manufacturer} ${m.part}`)))],
+    ['Graphics', s.gpu.join(', ')], ['Displays', s.displays.map((x) => `${x.connector} ${x.resolution}`).join(', ')],
+    ['Profile', `${S.profile.name} (${S.profile.id})`],
+    ['Input devices', h('div', {}, ...S.summary.inputs.map((i) => h('div', { class: 'small' }, `${i.kind}: ${i.name}`)))],
+  ]) });
+  return ref;
+};
+
+TESTS.battery = () => {
+  const body = h('div');
+  const draw = () => {
+    const b = S.summary.battery;
+    body.replaceChildren(
+      h('p', { class: 'muted' }, 'Health = full-charge capacity ÷ design capacity. 80% or more is good, 60–80% is worn, under 60% should be replaced. To check charging, unplug and replug AC and watch the status change.'),
+      h('p', {}, 'AC adapter: ', h('b', { class: b.ac_online ? 'good' : 'warnc' }, b.ac_online === null ? 'unknown' : b.ac_online ? 'connected' : 'not connected')),
+      ...(b.packs.length ? b.packs.map((p) => h('div', { class: 'section' }, h('h4', {}, p.name), kv([
+        ['Health', h('b', { class: { good: 'good', warn: 'warnc', bad: 'bad' }[p.verdict] || '' }, `${p.health_pct ?? '?'}%`)],
+        ['Capacity (full / design)', `${p.full ?? '?'} / ${p.design ?? '?'} ${p.unit}`],
+        ['Charge', `${p.charge_pct ?? '?'}% (${p.now ?? '?'} ${p.unit})`], ['Status', p.status],
+        ['Cycle count', p.cycles ?? 'not reported'], ['Voltage', p.voltage_v ? `${p.voltage_v} V` : '—'],
+        ['Pack', `${p.manufacturer} ${p.model} ${p.technology}`], ['Serial', p.serial],
+      ]))) : [h('p', { class: 'bad' }, 'No battery detected.')]));
+  };
+  draw();
+  const t = setInterval(async () => { S.summary.battery = await api('/api/battery'); draw(); }, 3000);
+  const ref = openModal({ title: 'Battery', body, onClose: () => clearInterval(t) });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('battery', () => S.summary.battery.packs.map((p) => `${p.name} ${p.health_pct ?? '?'}%`).join(', '), ref)));
+};
+
+TESTS.storage = () => {
+  const ds = S.storage?.drives || [];
+  openModal({ title: 'Storage', body: ds.length ? h('div', {}, ...ds.map((d) => h('div', { class: 'section' }, h('h4', {}, `/dev/${d.device}`), kv([
+    ['Verdict', h('b', { class: { good: 'good', warn: 'warnc', bad: 'bad' }[d.verdict] || '' }, d.verdict.toUpperCase())],
+    ['Model', d.model], ['Serial', d.serial], ['Size', d.size], ['Interface', d.transport], ['Firmware', d.firmware],
+    ['SMART overall', d.smart_passed === true ? 'PASSED' : d.smart_passed === false ? 'FAILED' : 'n/a'],
+    ['Power-on hours', d.power_on_hours], ['Power cycles', d.power_cycles], ['Temperature', d.temperature_c != null ? `${d.temperature_c} °C` : null],
+    d.reallocated != null && ['Reallocated sectors', d.reallocated], d.pending != null && ['Pending sectors', d.pending],
+    d.uncorrectable != null && ['Uncorrectable', d.uncorrectable], d.nvme_used_pct != null && ['NVMe wear used', `${d.nvme_used_pct}%`],
+    d.nvme_media_errors != null && ['NVMe media errors', d.nvme_media_errors], d.error && ['Error', d.error],
+  ])))) : h('p', {}, 'No internal drive detected. Many refurb units arrive without one.') });
+};
+
+// ---------------- Keyboard ----------------
+function parseLayout(rows) {
+  // "Q" -> KEY_Q; ["KEY_LEFTSHIFT","Shift",2.2]; null -> spacer
+  return rows.map((row) => row.map((k) => {
+    if (k === null) return { gap: true, w: 1 };
+    if (typeof k === 'string') return { code: 'KEY_' + k.toUpperCase(), label: k, w: 1 };
+    return { code: k[0], label: k[1], w: k[2] || 1 };
+  }));
+}
+
+TESTS.keyboard = async () => {
+  let layout;
+  try { layout = await (await fetch(`layouts/${S.profile.keyboard_layout || 'laptop-us'}.json`)).json(); }
+  catch (_) { layout = await (await fetch('layouts/laptop-us.json')).json(); }
+  const rows = parseLayout(layout.rows);
+  const keyEls = {}, tested = new Set(), others = new Map();
+  const total = rows.flat().filter((k) => !k.gap).length;
+  const progress = h('span', { class: 'muted' });
+  const othersEl = h('div', { class: 'others' });
+  const scanEl = h('div', { class: 'small muted' });
+  const devEl = h('div', { class: 'small muted' });
+  const kb = h('div', { class: 'kb' }, rows.map((r) => h('div', { class: 'row' }, r.map((k) => {
+    const el = h('div', { class: 'key' + (k.gap ? ' gap' : ''), style: `width:${k.w * 56}px` }, k.label || '');
+    if (!k.gap) keyEls[k.code] = el;
+    return el;
+  }))));
+  const upd = () => { progress.textContent = `${tested.size} / ${total} keys`; };
+  upd();
+  let escTimes = [];
+  const ws = new WebSocket(`ws://${location.host}/ws/keyboard`);
+  ws.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    if (ev.t === 'devices') { devEl.textContent = 'Listening to: ' + ev.devices.join(', '); return; }
+    if (ev.t === 'scan') { scanEl.textContent = `Last scancode ${ev.scan} (${ev.dev})`; return; }
+    if (ev.t !== 'key') return;
+    if (ev.key === 'KEY_ESC' && ev.v === 1) {              // Esc 3x quickly closes (no touch/mouse needed)
+      const now = Date.now(); escTimes = escTimes.filter((t) => now - t < 1500).concat(now);
+      if (escTimes.length >= 3) { ref.close(); return; }
+    }
+    const el = keyEls[ev.key];
+    if (el) {
+      if (ev.v === 1) { el.classList.add('down'); tested.add(ev.key); }
+      else if (ev.v === 0) { el.classList.remove('down'); el.classList.add('ok'); }
+    } else if (ev.v === 1) {
+      others.set(ev.key, (others.get(ev.key) || 0) + 1);
+      othersEl.replaceChildren(h('b', {}, 'Other keys / buttons: '), ...[...others.keys()].map((k) => h('span', {}, k.replace(/^KEY_|^BTN_/, ''))));
+    }
+    upd();
+  };
+  ws.onerror = () => { devEl.textContent = 'Could not connect to the key reader.'; };
+  const body = h('div', {},
+    h('p', { class: 'muted' }, 'Press every key. Keys turn blue while held and green once released. A key that stays blue is stuck. Fn combinations (brightness, volume, etc.) appear under “Other keys”. Press Esc three times quickly to close. Keys are captured, so shortcuts cannot close the app.'),
+    kb, othersEl, scanEl, devEl);
+  const ref = openModal({ title: 'Keyboard test', body, full: true, onClose: () => ws.close() });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('keyboard', () => {
+    const missing = Object.keys(keyEls).filter((k) => !tested.has(k)).map((k) => k.replace('KEY_', ''));
+    return `${tested.size}/${total} keys` + (missing.length && missing.length < 15 ? ` · untested: ${missing.join(' ')}` : '');
+  }, ref, [progress, h('button', { onclick: () => { tested.clear(); others.clear(); othersEl.replaceChildren(); Object.values(keyEls).forEach((e) => e.classList.remove('ok', 'down')); upd(); } }, 'Reset')])));
+};
+
+// ---------------- Keyboard backlight ----------------
+TESTS.kbdlight = () => {
+  const leds = S.summary.leds.keyboard;
+  const body = h('div');
+  if (!leds.length) {
+    body.append(h('p', {}, 'This unit does not expose its keyboard backlight to software. Use the Fn backlight key (on Panasonic usually Fn+F2 or a dedicated key) to step through the levels, then choose Pass, Fail or Not fitted.'));
+  } else {
+    for (const l of leds) {
+      const chips = h('div', { class: 'chips' });
+      for (let i = 0; i <= l.max; i++) chips.append(h('button', { onclick: () => api('/api/kbd-backlight', { method: 'POST', body: { name: l.name, level: i } }) }, i === 0 ? 'Off' : `Level ${i}`));
+      body.append(h('div', { class: 'section' }, h('h4', {}, l.name), chips));
+    }
+    body.append(h('p', { class: 'muted' }, 'Step through each level and check every key is evenly lit.'));
+  }
+  const ref = openModal({ title: 'Keyboard backlight', body });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('kbdlight', null, ref)));
+};
+
+// ---------------- Trackpad ----------------
+TESTS.trackpad = () => {
+  const canvas = h('canvas');
+  const pad = h('div', { class: 'pad' }, canvas);
+  const items = { move: 'Move', left: 'Left click', right: 'Right click', middle: 'Middle click', vscroll: 'Scroll up/down', hscroll: 'Scroll left/right' };
+  const done = new Set();
+  const checks = h('div', { class: 'checks' });
+  const drawChecks = () => checks.replaceChildren(...Object.entries(items).map(([k, v]) => h('span', { class: done.has(k) ? 'done' : '' }, v)));
+  drawChecks();
+  let ctx, last = null, dist = 0;
+  const mark = (k) => { if (!done.has(k)) { done.add(k); drawChecks(); } };
+  requestAnimationFrame(() => {
+    canvas.width = pad.clientWidth; canvas.height = pad.clientHeight;
+    ctx = canvas.getContext('2d'); ctx.strokeStyle = '#3d7fe0'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  });
+  pad.addEventListener('pointermove', (e) => {
+    const r = pad.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    if (last && ctx) { ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(x, y); ctx.stroke(); dist += Math.hypot(x - last.x, y - last.y); }
+    last = { x, y };
+    if (dist > 600) mark('move');
+  });
+  pad.addEventListener('pointerleave', () => { last = null; });
+  pad.addEventListener('mousedown', (e) => { mark(['left', 'middle', 'right'][e.button] || 'left'); e.preventDefault(); });
+  pad.addEventListener('auxclick', (e) => e.preventDefault());
+  pad.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > 0) mark('vscroll'); if (Math.abs(e.deltaX) > 0) mark('hscroll'); e.preventDefault(); }, { passive: false });
+  const body = h('div', {}, h('p', { class: 'muted' }, 'Inside the box: draw with the trackpad, press the left and right buttons (and tap-to-click), and scroll with two fingers both ways. Look for dead spots or a jumpy cursor. A pointing stick, if fitted, shows up the same way.'), pad, checks);
+  const ref = openModal({ title: 'Trackpad test', body });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('trackpad', () => `${done.size}/${Object.keys(items).length} checks`, ref)));
+};
+
+// ---------------- Touch / pen ----------------
+TESTS.touch = () => {
+  const canvas = h('canvas', { class: 'full' });
+  const W = innerWidth, H = innerHeight, COLS = 16, ROWS = Math.max(6, Math.round(COLS * H / W));
+  const cw = W / COLS, ch = H / ROWS;
+  const hit = new Set(), active = new Map();
+  let maxTouch = 0, lastPressure = 0, penSeen = false, penButtons = '';
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  const grid = () => {
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = '#333';
+    for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) {
+      if (hit.has(`${c},${r}`)) { ctx.fillStyle = '#1f6b3d'; ctx.fillRect(c * cw, r * ch, cw, ch); }
+      ctx.strokeRect(c * cw, r * ch, cw, ch);
+    }
+  };
+  grid();
+  const stats = h('span');
+  const updStats = () => {
+    stats.textContent = `Cells ${hit.size}/${COLS * ROWS} · Max fingers ${maxTouch}` + (penSeen ? ` · Pen pressure ${lastPressure.toFixed(2)}${penButtons}` : '');
+  };
+  const onPoint = (e) => {
+    const c = Math.floor(e.clientX / cw), r = Math.floor(e.clientY / ch), key = `${c},${r}`;
+    if (!hit.has(key)) { hit.add(key); ctx.fillStyle = '#1f6b3d'; ctx.fillRect(c * cw, r * ch, cw, ch); ctx.strokeStyle = '#333'; ctx.strokeRect(c * cw, r * ch, cw, ch); }
+    if (e.pointerType === 'pen') {
+      penSeen = true; lastPressure = e.pressure;
+      penButtons = (e.buttons & 2 ? ' · barrel button' : '') + (e.buttons & 32 ? ' · eraser' : '');
+      const prev = active.get(e.pointerId);
+      ctx.strokeStyle = '#7fb2ff'; ctx.lineWidth = 1 + e.pressure * 10; ctx.lineCap = 'round';
+      if (prev) { ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(e.clientX, e.clientY); ctx.stroke(); }
+    }
+    active.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+    maxTouch = Math.max(maxTouch, [...active.values()].filter((a) => a.type === 'touch').length);
+    updStats();
+  };
+  canvas.addEventListener('pointerdown', onPoint);
+  canvas.addEventListener('pointermove', (e) => { if (e.pressure > 0 || e.buttons) onPoint(e); });
+  const up = (e) => active.delete(e.pointerId);
+  canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
+  const bar = h('div', { class: 'toolbar bottom' });
+  const finish = (status) => {
+    setResult('touch', status, `${hit.size}/${COLS * ROWS} cells · ${maxTouch} fingers` + (penSeen ? ` · pen OK (pressure ${lastPressure.toFixed(2)})` : ''));
+    canvas.remove(); bar.remove();
+  };
+  bar.append(stats,
+    h('button', { onclick: () => { const top = bar.classList.contains('top'); bar.classList.toggle('top', !top); bar.classList.toggle('bottom', top); } }, 'Move bar'),
+    h('button', { onclick: () => { hit.clear(); maxTouch = 0; grid(); updStats(); } }, 'Clear'),
+    h('button', { onclick: () => finish('na') }, 'Not fitted'),
+    h('button', { class: 'fail', onclick: () => finish('fail') }, 'Fail'),
+    h('button', { class: 'pass', onclick: () => finish('pass') }, 'Pass'));
+  updStats();
+  document.body.append(canvas, bar);
+  // "Move bar" swaps the toolbar between top and bottom so the cells under it can be reached.
+};
+
+// ---------------- Screen ----------------
+const SCREEN_DEFECTS = ['Dead pixels', 'Stuck / bright pixels', 'Burn-in / image retention', 'Lines', 'Backlight bleed',
+  'Pressure marks / white spots', 'Discoloration / yellowing', 'Delamination / bubbles', 'Scratches'];
+
+TESTS.screen = () => {
+  const leds = S.summary.leds.screen;
+  const body = h('div');
+  const run = () => colorSequence(() => {});
+  body.append(
+    h('div', { class: 'section' }, h('h4', {}, 'Colour / burn-in test'),
+      h('p', { class: 'muted' }, 'Full-screen colours one after another. Tap, click or press any key for the next one. Burn-in and image retention show best on the 50% and 20% grey screens; look for ghost outlines of old taskbars or app windows. Look closely for dead (black) or stuck (coloured) pixels on each colour.'),
+      h('button', { class: 'primary', onclick: run }, 'Start colour test')),
+    leds.length ? h('div', { class: 'section' }, h('h4', {}, 'Brightness'), ...leds.map((l) => {
+      const slider = h('input', { type: 'range', min: 5, max: 100, value: Math.round(l.value / l.max * 100) });
+      slider.addEventListener('input', () => api('/api/backlight', { method: 'POST', body: { name: l.name, percent: +slider.value } }));
+      return h('div', {}, h('div', { class: 'small muted' }, l.name), slider);
+    })) : h('p', { class: 'muted' }, 'No software brightness control found: test with the Fn brightness keys.'));
+  const defects = new Set(S.grade.defects.filter((d) => SCREEN_DEFECTS.includes(d)));
+  const chips = h('div', { class: 'chips' });
+  const drawChips = () => chips.replaceChildren(...SCREEN_DEFECTS.map((d) => h('button', { class: defects.has(d) ? 'on' : '', onclick: () => { defects.has(d) ? defects.delete(d) : defects.add(d); drawChips(); } }, d)));
+  drawChips();
+  const gradeChips = h('div', { class: 'chips' });
+  const drawGrade = () => gradeChips.replaceChildren(...['A', 'B', 'C', 'D'].map((g) => h('button', { class: S.grade.screen === g ? 'on' : '', onclick: () => { S.grade.screen = g; drawGrade(); } }, `Grade ${g}`)));
+  drawGrade();
+  body.append(h('div', { class: 'section' }, h('h4', {}, 'Defects seen'), chips), h('div', { class: 'section' }, h('h4', {}, 'Screen grade'), gradeChips));
+  const save = () => { S.grade.defects = [...new Set([...S.grade.defects.filter((d) => !SCREEN_DEFECTS.includes(d)), ...defects])]; };
+  const ref = openModal({ title: 'Screen test', body, onClose: save });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('screen', () => { save(); return [S.grade.screen && `Grade ${S.grade.screen}`, [...defects].join(', ') || 'no defects'].filter(Boolean).join(' · '); }, ref)));
+};
+
+function colorSequence(done) {
+  const steps = [
+    ['#000000', 'Black: look for stuck/bright pixels and backlight bleed'], ['#ffffff', 'White: dead pixels, dim areas, pressure marks'],
+    ['#ff0000', 'Red'], ['#00ff00', 'Green'], ['#0000ff', 'Blue'],
+    ['#808080', '50% grey: burn-in / image retention'], ['#333333', '20% grey: burn-in, uneven backlight'],
+    ['linear-gradient(90deg,#000,#fff)', 'Gradient: banding'],
+    ['repeating-conic-gradient(#000 0 25%,#fff 0 50%) 0 0/8px 8px', 'Checkerboard: flicker, lines'],
+  ];
+  let i = 0;
+  const hint = h('div', { class: 'hint' });
+  const el = h('div', { class: 'colorscreen' }, hint);
+  const show = () => {
+    if (i >= steps.length) { el.remove(); removeEventListener('keydown', key, true); done(); return; }
+    el.style.background = steps[i][0];
+    hint.textContent = `${i + 1}/${steps.length} · ${steps[i][1]}`;
+    hint.style.opacity = 1; setTimeout(() => { hint.style.opacity = 0; }, 1800);
+  };
+  const next = () => { i++; show(); };
+  const key = (e) => { e.preventDefault(); if (e.key === 'Escape') { i = steps.length; } next(); };
+  el.addEventListener('pointerdown', next);
+  addEventListener('keydown', key, true);
+  document.body.append(el);
+  show();
+}
+
+// ---------------- Camera ----------------
+TESTS.camera = async () => {
+  const video = h('video', { autoplay: true, playsinline: true, muted: true });
+  const list = h('div', { class: 'chips' });
+  const info = h('p', { class: 'muted' }, 'Looking for cameras…');
+  let stream = null, cams = [];
+  const stop = () => { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; };
+  const start = async (id) => {
+    stop();
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: id }, width: { ideal: 1920 } } });
+      video.srcObject = stream;
+      const s = stream.getVideoTracks()[0].getSettings();
+      info.textContent = `Showing ${cams.find((c) => c.deviceId === id)?.label || id} at ${s.width}×${s.height}`;
+    } catch (e) { info.textContent = 'Camera failed to start: ' + e.message; }
+  };
+  const ref = openModal({ title: 'Camera test', body: h('div', {}, info, list, video), onClose: stop });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('camera', () => `${cams.length} camera(s): ${cams.map((c) => c.label).join(', ')}`, ref)));
+  try {
+    const tmp = await navigator.mediaDevices.getUserMedia({ video: true });  // unlocks device labels
+    tmp.getTracks().forEach((t) => t.stop());
+  } catch (_) {}
+  cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+  if (!cams.length) { info.textContent = 'No camera detected.'; return; }
+  cams.forEach((c, n) => list.append(h('button', { onclick: () => start(c.deviceId) }, c.label || `Camera ${n + 1}`)));
+  start(cams[0].deviceId);
+};
+
+// ---------------- Audio ----------------
+TESTS.audio = () => {
+  const ac = new AudioContext();
+  const tone = (pan, secs = 1.2) => {
+    const o = ac.createOscillator(), g = ac.createGain(), p = ac.createStereoPanner();
+    o.frequency.setValueAtTime(330, ac.currentTime); o.frequency.exponentialRampToValueAtTime(1200, ac.currentTime + secs);
+    p.pan.value = pan; g.gain.value = 0.35;
+    o.connect(g).connect(p).connect(ac.destination); o.start(); o.stop(ac.currentTime + secs);
+  };
+  const meter = h('div', { class: 'meter' }, h('div'));
+  const status = h('p', { class: 'muted' }, 'Speak or tap near the microphone: the bar should move.');
+  const player = h('audio', { controls: true });
+  let micStream = null, raf = 0;
+  (async () => {
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      const an = ac.createAnalyser(); an.fftSize = 512; ac.createMediaStreamSource(micStream).connect(an);
+      const buf = new Uint8Array(an.fftSize);
+      const loop = () => { an.getByteTimeDomainData(buf); let peak = 0; for (const v of buf) peak = Math.max(peak, Math.abs(v - 128)); meter.firstChild.style.width = Math.min(100, peak / 128 * 140) + '%'; raf = requestAnimationFrame(loop); };
+      loop();
+    } catch (e) { status.textContent = 'No microphone available: ' + e.message; }
+  })();
+  const record = () => {
+    if (!micStream) return;
+    const rec = new MediaRecorder(micStream), chunks = [];
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    rec.onstop = () => { player.src = URL.createObjectURL(new Blob(chunks)); player.play(); status.textContent = 'Playing back the recording…'; };
+    rec.start(); status.textContent = 'Recording for 4 seconds…';
+    setTimeout(() => rec.stop(), 4000);
+  };
+  const body = h('div', {},
+    h('div', { class: 'section' }, h('h4', {}, 'Speakers'), h('p', { class: 'muted' }, 'Each button plays a rising tone. Check that the sound comes from the correct side and listen for crackle or distortion at high volume (volume keys).'),
+      h('div', { class: 'chips' }, h('button', { onclick: () => tone(-1) }, '◀ Left'), h('button', { onclick: () => tone(1) }, 'Right ▶'), h('button', { onclick: () => tone(0, 2) }, 'Both'))),
+    h('div', { class: 'section' }, h('h4', {}, 'Microphone'), meter, status, h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: record }, 'Record 4 s and play back')), player),
+    h('p', { class: 'small muted' }, 'Headphone jack: plug headphones in and repeat the speaker test.'));
+  const ref = openModal({ title: 'Audio test', body, onClose: () => { cancelAnimationFrame(raf); if (micStream) micStream.getTracks().forEach((t) => t.stop()); ac.close(); } });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('audio', null, ref)));
+};
+
+// ---------------- Ports ----------------
+TESTS.ports = () => {
+  const usbEl = h('div'), ethEl = h('div'), dispEl = h('div');
+  let state = { seen: [], ports_tested: [] };
+  const draw = async () => {
+    try { state = await api('/api/usb'); } catch (_) { return; }
+    usbEl.replaceChildren(state.seen.length
+      ? kv(state.seen.map((s) => [`Port ${s.port}`, `${s.speed} · ${s.manufacturer} ${s.product} (${s.time})`]))
+      : h('p', { class: 'muted' }, 'Nothing plugged in yet.'));
+  };
+  const drawSlow = async () => {
+    try {
+      const e = await api('/api/radios/ethernet');
+      ethEl.replaceChildren(e.ports.length ? kv(e.ports.map((p) => [p.name, h('span', { class: p.link ? 'good' : 'muted' }, p.link ? `Link up ${p.speed_mbps} Mb/s` : 'No link: plug in a live network cable')]))
+        : h('p', { class: 'muted' }, 'No wired network port detected.'));
+      const ds = await api('/api/displays');
+      dispEl.replaceChildren(h('p', {}, ds.map((d) => `${d.connector}: ${d.resolution}`).join(' · ') || 'None'));
+    } catch (_) {}
+  };
+  draw(); drawSlow();
+  const t1 = setInterval(draw, 1000), t2 = setInterval(drawSlow, 4000);
+  const body = h('div', {},
+    h('div', { class: 'section' }, h('h4', {}, 'USB'), h('p', { class: 'muted' }, 'Plug a USB stick (a USB 3 stick shows the port speed best) into each port in turn, including any on a docked keyboard. Every port where it is detected is listed below.'), usbEl,
+      h('button', { onclick: async () => { await api('/api/usb/reset', { method: 'POST' }); draw(); } }, 'Clear list')),
+    h('div', { class: 'section' }, h('h4', {}, 'Ethernet'), ethEl),
+    h('div', { class: 'section' }, h('h4', {}, 'Video out (HDMI / VGA)'), h('p', { class: 'muted small' }, 'Connect an external monitor: a new connected output appears here.'), dispEl),
+    h('p', { class: 'small muted' }, 'Serial port, SD reader, smart card and docking connector: check by hand as needed.'));
+  const ref = openModal({ title: 'Ports test', body, onClose: () => { clearInterval(t1); clearInterval(t2); } });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('ports', () => `USB ports OK: ${state.ports_tested.join(', ') || 'none'}`, ref)));
+};
+
+// ---------------- Radios ----------------
+TESTS.radios = () => {
+  const results = {};
+  const section = (key, title, desc, fmt) => {
+    const out = h('div');
+    const btn = h('button', { class: 'primary', onclick: async () => {
+      btn.disabled = true; out.replaceChildren(h('p', { class: 'muted' }, 'Running… (up to 30 s)'));
+      try { const r = await api(`/api/radios/${key}`); results[key] = r; out.replaceChildren(fmt(r)); }
+      catch (e) { out.replaceChildren(h('p', { class: 'bad' }, e.message)); }
+      btn.disabled = false;
+    } }, `Test ${title}`);
+    return h('div', { class: 'section' }, h('h4', {}, title), h('p', { class: 'muted small' }, desc), btn, out);
+  };
+  const okLine = (r, text) => h('p', { class: r.ok ? 'good' : 'bad' }, r.ok ? text : (r.error || 'Failed'));
+  const body = h('div', {},
+    S.summary.rfkill.some((r) => r.hard_blocked) ? h('p', { class: 'bad' }, 'A radio is HARD-blocked: turn on the wireless switch or check BIOS settings.') : null,
+    section('wifi', 'Wi-Fi', 'Scans for nearby networks.', (r) => h('div', {}, okLine(r, `${r.count} networks seen on ${r.interface} (${r.driver})`),
+      r.networks?.length ? kv(r.networks.slice(0, 8).map((n) => [n.ssid, `${n.signal ?? '?'} dBm`])) : null)),
+    section('bluetooth', 'Bluetooth', 'Scans for 10 s. Have a phone with Bluetooth visible nearby.', (r) => h('div', {}, okLine(r, `${r.adapter}: ${r.count} devices found`),
+      r.devices?.length ? kv(r.devices.slice(0, 8).map((d) => [d.addr, d.name])) : null)),
+    section('wwan', 'LTE / WWAN', 'Detects the mobile broadband module and SIM.', (r) => h('div', {}, okLine(r, 'Modem detected'),
+      ...(r.modems || []).map((m) => kv([['Modem', `${m.manufacturer} ${m.model}`], ['Firmware', m.firmware], ['IMEI', m.imei], ['State', m.state], ['SIM', m.sim ? 'inserted' : 'none'], ['Signal', m.signal_pct != null ? `${m.signal_pct}%` : '—']])))),
+    section('gps', 'GPS', 'Looks for a GPS receiver. A position fix needs a view of the sky.', (r) => h('div', {}, okLine(r, `GPS on ${r.port} @ ${r.baud}: ${r.fix ? 'FIX' : 'no fix yet'} · ${r.satellites} satellites`),
+      r.note ? h('p', { class: 'muted small' }, r.note) : null, r.sample ? h('pre', { class: 'out' }, r.sample.join('\n')) : null)),
+  );
+  const ref = openModal({ title: 'Radios', body });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('radios', () => Object.entries(results).map(([k, r]) => `${k} ${r.ok ? 'OK' : 'FAIL'}`).join(' · '), ref)));
+};
+
+// ---------------- Grade & save ----------------
+TESTS.grade = () => {
+  const G = S.grade;
+  const chipRow = (field, opts) => {
+    const row = h('div', { class: 'chips' });
+    const draw = () => row.replaceChildren(...opts.map((o) => h('button', { class: G[field] === o ? 'on' : '', onclick: () => { G[field] = G[field] === o ? '' : o; draw(); } }, o)));
+    draw(); return row;
+  };
+  const defectRow = h('div', { class: 'chips' });
+  const allDefects = [...new Set([...(S.profile.checklist || []), ...SCREEN_DEFECTS])];
+  const drawDefects = () => defectRow.replaceChildren(...allDefects.map((d) => h('button', { class: G.defects.includes(d) ? 'on' : '',
+    onclick: () => { G.defects = G.defects.includes(d) ? G.defects.filter((x) => x !== d) : [...G.defects, d]; drawDefects(); } }, d)));
+  drawDefects();
+  const tech = h('input', { type: 'text', placeholder: 'Tech initials (optional)', value: G.tech });
+  const notes = h('textarea', { rows: 3, placeholder: 'Notes (optional)' }); notes.value = G.notes;
+  const out = h('div');
+  const summaryTbl = kv(Object.entries(autoResults()).map(([, r]) => [r.label, h('span', { class: { pass: 'good', fail: 'bad', warn: 'warnc' }[r.status] || 'muted' }, r.status.toUpperCase())]));
+  const body = h('div', {},
+    h('div', { class: 'section' }, h('h4', {}, 'Overall grade'), chipRow('overall', ['A', 'B', 'C', 'D', 'Parts only'])),
+    h('div', { class: 'section' }, h('h4', {}, 'Screen grade'), chipRow('screen', ['A', 'B', 'C', 'D'])),
+    h('div', { class: 'section' }, h('h4', {}, 'Case grade'), chipRow('case', ['A', 'B', 'C', 'D'])),
+    h('div', { class: 'section' }, h('h4', {}, 'Cosmetic / physical defects'), defectRow),
+    h('div', { class: 'section' }, h('h4', {}, 'Tech and notes'), tech, h('div', { style: 'height:8px' }), notes),
+    h('div', { class: 'section' }, h('h4', {}, 'Test results'), summaryTbl), out);
+  const sync = () => { G.tech = tech.value; G.notes = notes.value; };
+  const ref = openModal({ title: 'Grade & save report', body, onClose: sync });
+  const saveBtn = h('button', { class: 'primary', onclick: async () => {
+    sync(); saveBtn.disabled = true;
+    try {
+      const r = await api('/api/report', { method: 'POST', body: { results: autoResults(), grade: G } });
+      out.replaceChildren(h('p', { class: r.persistent ? 'good' : 'bad' }, `Saved ${r.file} to ${r.where}.` + (r.persistent ? '' : ' Plug in a USB stick and save again to keep it.')));
+    } catch (e) { out.replaceChildren(h('p', { class: 'bad' }, 'Save failed: ' + e.message)); }
+    saveBtn.disabled = false;
+  } }, 'Save report');
+  ref.el.append(h('div', { class: 'mf' }, h('span', { class: 'muted small grow' }, 'Saving a report is optional: grades are kept on screen until shutdown.'), saveBtn));
+};

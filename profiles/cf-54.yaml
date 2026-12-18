@@ -1,0 +1,12 @@
+name: Panasonic Toughbook CF-54 (14" semi-rugged laptop)
+match: ['CF-?54']
+form_factor: laptop
+expect:
+  keyboard: yes
+  touchpad: yes
+  touchscreen: optional
+  pen: no
+  batteries_min: 1           # second pack optional in the bay
+checklist_extra:
+  - Carry handle OK
+  - Media bay OK
