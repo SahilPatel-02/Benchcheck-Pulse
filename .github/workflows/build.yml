@@ -32,7 +32,7 @@ jobs:
       - run: apt-get update && apt-get install -y git live-build xorriso dosfstools mtools ca-certificates
       - uses: actions/checkout@v4
       - name: Build image
-        run: ./build.sh
+        run: bash ./build.sh
       - name: Show the boot menu settings (timeouts, default entry)
         run: |
           cd /tmp
