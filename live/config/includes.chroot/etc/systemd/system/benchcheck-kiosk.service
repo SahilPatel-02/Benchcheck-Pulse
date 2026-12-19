@@ -1,0 +1,30 @@
+[Unit]
+Description=BenchCheck dashboard (full-screen kiosk on the first console)
+After=benchcheck.service systemd-user-sessions.service systemd-udev-settle.service
+Wants=benchcheck.service
+# The kiosk takes over the first console, so no login prompt runs there.
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+
+[Service]
+# Started directly by systemd: no login and no password step, so there is nothing to fail.
+Type=simple
+ExecStart=/usr/local/bin/benchcheck-kiosk
+Restart=always
+RestartSec=1
+User=root
+Environment=HOME=/root
+Environment=XDG_RUNTIME_DIR=/run/benchcheck-xdg
+Environment=LIBSEAT_BACKEND=builtin
+RuntimeDirectory=benchcheck-xdg
+RuntimeDirectoryMode=0700
+TTYPath=/dev/tty1
+StandardInput=tty-force
+StandardOutput=journal
+StandardError=journal
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+
+[Install]
+WantedBy=multi-user.target
