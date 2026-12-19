@@ -39,17 +39,152 @@ TESTS.battery = () => {
   ref.el.append(h('div', { class: 'mf' }, verdictButtons('battery', () => S.summary.battery.packs.map((p) => `${p.name} ${p.health_pct ?? '?'}%`).join(', '), ref)));
 };
 
+// Live-updating modal: draw() is called now and every second until the modal closes.
+function liveModal(title, draw, footer) {
+  const body = h('div');
+  const redraw = () => body.replaceChildren(...[].concat(draw()));
+  redraw();
+  const t = setInterval(redraw, 1000);
+  return openModal({ title, body, footer, onClose: () => clearInterval(t) });
+}
+const vClass = (v) => ({ good: 'good', warn: 'warnc', bad: 'bad' }[v] || '');
+
+// Progress, Stop button and messages for one job, or nothing if it never ran.
+function jobView(key, resultRows) {
+  const j = S.jobs[key];
+  if (!j) return null;
+  if (j.status === 'running') {
+    return h('div', {}, progressBar(j), h('div', {}, j.message),
+      h('div', { class: 'row-btns' }, h('button', { class: 'fail', onclick: () => stopJob(key) }, 'Stop')));
+  }
+  const r = j.result || {};
+  if (j.status === 'error' || r.error) return h('p', { class: 'bad' }, `Could not run: ${r.error || j.message}`);
+  if (j.status === 'cancelled') return h('p', { class: 'warnc' }, `Stopped after ${j.elapsed_s} s. ${j.message}`);
+  return h('div', {}, h('p', {}, 'Result: ', h('b', { class: vClass(r.verdict) }, (r.verdict || '?').toUpperCase()),
+    ` (${Math.round(j.elapsed_s / 60)} min)`), kv(resultRows(r)));
+}
+
+// ---------------- Storage ----------------
+const DISK_KEYS = (dev) => ({ selftest: `selftest:${dev}`, scan: `scan:${dev}` });
+
+function storageSummary() {
+  // SMART counters plus any finished self-test / scan, worst one wins.
+  const order = { bad: 3, warn: 2, unknown: 1, good: 0 };
+  let worst = 'good';
+  const parts = [];
+  for (const d of S.storage?.drives || []) {
+    const vs = [d.verdict];
+    const k = DISK_KEYS(d.device);
+    const st = S.jobs[k.selftest]?.result, sc = S.jobs[k.scan]?.result;
+    let line = `${d.device} SMART ${d.verdict}`;
+    if (st && !st.error && st.verdict !== 'unknown') { vs.push(st.verdict); line += `, self-test ${st.verdict}`; }
+    if (sc && sc.complete) { vs.push(sc.verdict); line += `, ${sc.mode} scan ${sc.bad_count} bad / ${sc.slow_count} slow`; }
+    for (const v of vs) if (order[v] > order[worst]) worst = v;
+    parts.push(line);
+  }
+  return { status: VERDICT_STATUS[worst] || 'warn', summary: parts.join('; ') };
+}
+JOB_DONE.selftest = JOB_DONE.scan = () => { const s = storageSummary(); setResult('storage', s.status, s.summary); };
+
 TESTS.storage = () => {
   const ds = S.storage?.drives || [];
-  openModal({ title: 'Storage', body: ds.length ? h('div', {}, ...ds.map((d) => h('div', { class: 'section' }, h('h4', {}, `/dev/${d.device}`), kv([
-    ['Verdict', h('b', { class: { good: 'good', warn: 'warnc', bad: 'bad' }[d.verdict] || '' }, d.verdict.toUpperCase())],
-    ['Model', d.model], ['Serial', d.serial], ['Size', d.size], ['Interface', d.transport], ['Firmware', d.firmware],
-    ['SMART overall', d.smart_passed === true ? 'PASSED' : d.smart_passed === false ? 'FAILED' : 'n/a'],
-    ['Power-on hours', d.power_on_hours], ['Power cycles', d.power_cycles], ['Temperature', d.temperature_c != null ? `${d.temperature_c} °C` : null],
-    d.reallocated != null && ['Reallocated sectors', d.reallocated], d.pending != null && ['Pending sectors', d.pending],
-    d.uncorrectable != null && ['Uncorrectable', d.uncorrectable], d.nvme_used_pct != null && ['NVMe wear used', `${d.nvme_used_pct}%`],
-    d.nvme_media_errors != null && ['NVMe media errors', d.nvme_media_errors], d.error && ['Error', d.error],
-  ])))) : h('p', {}, 'No internal drive detected. Many refurb units arrive without one.') });
+  if (!ds.length) return openModal({ title: 'Storage', body: h('p', {}, 'No internal drive detected. Many refurb units arrive without one.') });
+  liveModal('Storage', () => [
+    h('p', { class: 'muted' }, 'All drive tests only READ the drive. Nothing on it is changed. ' +
+      'Self-test: the drive checks itself (about 2 minutes). Quick scan: BenchCheck reads 512 spots across the whole drive (1-3 minutes). ' +
+      'Full scan: reads every sector (SSD about 5-20 minutes, hard disk 1-3 hours).'),
+    ...ds.map((d) => {
+      const k = DISK_KEYS(d.device);
+      const busy = [k.selftest, k.scan].some((x) => S.jobs[x]?.status === 'running');
+      return h('div', { class: 'section' }, h('h4', {}, `/dev/${d.device}`), kv([
+        ['Verdict', h('b', { class: vClass(d.verdict) }, d.verdict.toUpperCase())],
+        ['Model', d.model], ['Serial', d.serial], ['Size', d.size], ['Interface', d.transport], ['Firmware', d.firmware],
+        ['SMART overall', d.smart_passed === true ? 'PASSED' : d.smart_passed === false ? 'FAILED' : 'n/a'],
+        ['Power-on hours', d.power_on_hours], ['Power cycles', d.power_cycles], ['Temperature', d.temperature_c != null ? `${d.temperature_c} °C` : null],
+        d.reallocated != null && ['Reallocated sectors', d.reallocated], d.pending != null && ['Pending sectors', d.pending],
+        d.uncorrectable != null && ['Uncorrectable', d.uncorrectable], d.nvme_used_pct != null && ['NVMe wear used', `${d.nvme_used_pct}%`],
+        d.nvme_media_errors != null && ['NVMe media errors', d.nvme_media_errors], d.error && ['Error', d.error],
+      ]),
+      h('div', { class: 'row-btns' },
+        h('button', { disabled: busy, onclick: () => startJob(k.selftest, 'selftest', { target: d.device, kind: 'short' }) }, 'Self-test'),
+        h('button', { disabled: busy, onclick: () => startJob(k.scan, 'scan', { target: d.device, mode: 'quick' }) }, 'Quick scan'),
+        h('button', { disabled: busy, onclick: () => startJob(k.scan, 'scan', { target: d.device, mode: 'full' }) }, 'Full scan')),
+      S.jobs[k.selftest] ? h('div', {}, h('b', {}, 'Self-test'), jobView(k.selftest, (r) => [['Drive says', r.text]])) : null,
+      S.jobs[k.scan] ? h('div', {}, h('b', {}, 'Surface scan'), jobView(k.scan, (r) => [
+        ['Read', `${r.read_gb} of ${r.size_gb} GB (${r.mode})`], ['Speed', `${r.speed_mb_s} MB/s`],
+        ['Bad sectors', h('span', { class: r.bad_count ? 'bad' : 'good' }, r.bad_count)],
+        ['Slow spots (over 1 s)', r.slow_count ? `${r.slow_count}: at ${r.slow_spots.slice(0, 8).map((x) => x.gb + ' GB').join(', ')}` : '0'],
+        r.bad_count ? ['Bad sector LBAs', r.bad_sectors.slice(0, 10).join(', ')] : null,
+      ])) : null);
+    }),
+  ]);
+};
+
+// ---------------- Memory (RAM) ----------------
+JOB_DONE.memory = (j) => {
+  const r = j.result || {};
+  if (r.error || r.verdict === 'unknown') return;
+  setResult('memory', VERDICT_STATUS[r.verdict], `${r.tested_mb} MB tested, ${r.failure_count} errors`);
+};
+
+TESTS.memory = () => {
+  const busy = () => S.jobs.memory?.status === 'running';
+  liveModal('Memory (RAM)', () => [
+    h('p', { class: 'muted' }, 'Writes patterns into free RAM and reads them back. Any difference means a faulty memory stick or slot. ' +
+      'Linux needs some RAM itself, so about 90% of the free RAM is tested, using every CPU core. ' +
+      'Quick: 1 GB, 1-5 minutes. Full: all free RAM, about 1-5 minutes per GB.'),
+    h('p', {}, `Installed: ${S.summary.system.memory.total_gb} GB`),
+    h('div', { class: 'row-btns' },
+      h('button', { disabled: busy(), onclick: () => startJob('memory', 'memory', { mode: 'quick' }) }, 'Quick test'),
+      h('button', { disabled: busy(), onclick: () => startJob('memory', 'memory', { mode: 'full' }) }, 'Full test')),
+    jobView('memory', (r) => [['Tested', `${r.tested_mb} MB of ${r.free_mb} MB free`], ['Patterns run', r.tests_done],
+      ['Errors', h('span', { class: r.failure_count ? 'bad' : 'good' }, r.failure_count)],
+      r.failure_count ? ['First errors', h('pre', { class: 'out' }, r.failures.join('\n'))] : null]),
+  ]);
+};
+
+// ---------------- CPU & cooling ----------------
+JOB_DONE.cpu = (j) => {
+  const r = j.result || {};
+  if (r.error || r.verdict === 'unknown') return;
+  setResult('cpu', VERDICT_STATUS[r.verdict], `max ${r.max_temp_c ?? '?'} °C, ${r.throttle_events} throttle events` +
+    (r.reasons.length ? ` (${r.reasons.join('; ')})` : ''));
+};
+
+function tempChart(samples) {
+  const pts = samples.filter((s) => s.temp_c != null);
+  if (pts.length < 2) return h('p', { class: 'muted small' }, 'Temperature graph appears after a few seconds.');
+  const W = 600, H = 160, tMax = Math.max(...pts.map((s) => s.t), 1);
+  const x = (t) => (t / tMax) * W, y = (c) => H - ((c - 20) / 90) * H;  // 20-110 °C
+  const svg = `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <line x1="0" x2="${W}" y1="${y(95)}" y2="${y(95)}" stroke="#d99a1e" stroke-dasharray="6 6"/>
+    <polyline stroke="#ff7a7a" points="${pts.map((s) => `${x(s.t)},${y(s.temp_c)}`).join(' ')}"/></svg>`;
+  return h('div', {}, h('div', { html: svg }), h('div', { class: 'small muted' }, 'CPU temperature over time (dashed line = 95 °C)'));
+}
+
+TESTS.cpu = () => {
+  const busy = () => S.jobs.cpu?.status === 'running';
+  const go = (sec) => startJob('cpu', 'cpu', { seconds: sec });
+  liveModal('CPU & cooling', () => {
+    const j = S.jobs.cpu;
+    const last = j?.samples?.[j.samples.length - 1];
+    return [
+      h('p', { class: 'muted' }, 'Runs every CPU core at 100% and checks the answers. Watches temperature, clock speed and fan. ' +
+        'Good cooling stays under about 90 °C without slowing down. Dried thermal paste or a dead fan shows up as high heat or "throttling".'),
+      h('div', { class: 'row-btns' },
+        h('button', { disabled: busy(), onclick: () => go(120) }, '2 minutes'),
+        h('button', { disabled: busy(), onclick: () => go(300) }, '5 minutes'),
+        h('button', { disabled: busy(), onclick: () => go(900) }, '15 minutes')),
+      last ? kv([['Temperature now', last.temp_c != null ? `${last.temp_c} °C` : 'no sensor'],
+        ['Clock speed', last.freq_mhz ? `${last.freq_mhz} MHz` : '—'],
+        ['Fan', last.fans_rpm.length ? last.fans_rpm.map((f) => `${f} RPM`).join(', ') : 'not reported']]) : null,
+      j?.samples ? tempChart(j.samples) : null,
+      jobView('cpu', (r) => [['Max temperature', r.max_temp_c != null ? `${r.max_temp_c} °C (started at ${r.idle_temp_c} °C)` : 'no sensor'],
+        ['Clock speed', r.max_freq_mhz ? `${r.min_freq_mhz}-${r.max_freq_mhz} MHz` : '—'],
+        ['Max fan speed', r.max_fan_rpm != null ? `${r.max_fan_rpm} RPM` : 'not reported'],
+        ['Throttle events', r.throttle_events], ['Findings', r.reasons.length ? r.reasons.join('. ') : 'None']]),
+    ];
+  });
 };
 
 // ---------------- Keyboard ----------------

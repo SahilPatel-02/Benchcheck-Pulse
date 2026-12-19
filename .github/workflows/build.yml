@@ -1,12 +1,29 @@
-# Builds the BenchCheck USB image in the cloud. Download it from the run's "Artifacts" section.
+# Builds the BenchCheck USB image in the cloud and boot-tests it in virtual machines.
+# Download the image (and VM screenshots) from the run's "Artifacts" section.
+#
+#   unit-tests  pytest, including API tests against a fake laptop (about 1 minute)
+#   image       builds dist/benchcheck.iso with live-build (20-40 minutes)
+#   boot-test   boots the ISO as a USB stick in QEMU: legacy BIOS, UEFI, UEFI + Secure Boot
 name: build-image
 on:
   workflow_dispatch:
+  pull_request:
   push:
     tags: ['v*']
 
 jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'   # Debian 13 (the image) ships Python 3.13
+      - run: python -m pip install pytest pyyaml jinja2 fastapi httpx uvicorn
+      - run: python -m pytest -v tests
+
   image:
+    needs: unit-tests
     runs-on: ubuntu-latest
     container:
       image: debian:trixie
@@ -14,12 +31,15 @@ jobs:
     steps:
       - run: apt-get update && apt-get install -y git live-build xorriso dosfstools mtools ca-certificates
       - uses: actions/checkout@v4
-      - name: Unit tests
-        run: |
-          apt-get install -y python3-pytest python3-yaml python3-jinja2
-          python3 -m pytest -q tests
       - name: Build image
-        run: ./build.sh
+        run: bash ./build.sh
+      - name: Show the boot menu settings (timeouts, default entry)
+        run: |
+          cd /tmp
+          for f in /boot/grub/grub.cfg /boot/grub/config.cfg /isolinux/isolinux.cfg /isolinux/menu.cfg; do
+            xorriso -osirrox on -indev "$GITHUB_WORKSPACE/dist/benchcheck.iso" -extract "$f" "./$(basename $f)" >/dev/null 2>&1 \
+              && { echo "== $f"; grep -iE 'timeout|default|menuentry|^label' "./$(basename $f)" | head -20; } || true
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: benchcheck-iso
@@ -27,3 +47,32 @@ jobs:
             dist/benchcheck.iso
             dist/benchcheck.iso.sha256
           compression-level: 0
+
+  boot-test:
+    needs: image
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [bios, uefi, uefi-secure]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM (hardware virtualization) so the VM runs at full speed
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm || true
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
+      - uses: actions/download-artifact@v4
+        with:
+          name: benchcheck-iso
+          path: dist
+      - name: Boot the image (${{ matrix.firmware }})
+        run: python3 ci/vm-boot-test.py dist/benchcheck.iso --firmware ${{ matrix.firmware }} --out vm-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vm-boot-${{ matrix.firmware }}
+          path: |
+            vm-out/*/serial.log
+            vm-out/*/result.txt
+            vm-out/*/*.png

@@ -4,12 +4,13 @@
 const S = {
   summary: null, profile: null, storage: null,
   results: {},                       // tileKey -> {status, summary, label}
+  jobs: {},                          // 'memory' | 'cpu' | 'selftest:sda' | 'scan:sda' -> latest job state
   grade: { defects: [], screen: '', case: '', overall: '', tech: '', notes: '' },
 };
 const TESTS = {};                    // tileKey -> open() function (filled by tests.js)
 
 const TILE_LABELS = {
-  system: 'System', battery: 'Battery', storage: 'Storage', keyboard: 'Keyboard', kbdlight: 'Keyboard light',
+  system: 'System', battery: 'Battery', storage: 'Storage', memory: 'Memory (RAM)', cpu: 'CPU & cooling', keyboard: 'Keyboard', kbdlight: 'Keyboard light',
   trackpad: 'Trackpad', touch: 'Touch / pen', screen: 'Screen', camera: 'Camera', audio: 'Audio',
   ports: 'Ports', radios: 'Radios',
 };
@@ -123,9 +124,13 @@ function autoState(key) {
       if (!ds.length) return { status: 'warn', lines: 'No internal drive detected' };
       const order = { bad: 3, warn: 2, unknown: 1, good: 0 };
       const worst = ds.reduce((a, d) => (order[d.verdict] > order[a] ? d.verdict : a), 'good');
+      const busy = Object.entries(S.jobs).filter(([k, j]) => k.includes(':') && j.status === 'running')
+        .map(([k, j]) => `\nRunning ${k.split(':')[0]} on ${j.target}: ${j.progress}%`).join('');
       return { status: { good: 'pass', warn: 'warn', bad: 'fail', unknown: 'warn' }[worst],
-        lines: ds.map((d) => `${d.model || d.device} ${d.size}\n${d.verdict.toUpperCase()} · ${d.power_on_hours ?? '?'} h`).join('\n') };
+        lines: ds.map((d) => `${d.model || d.device} ${d.size}\n${d.verdict.toUpperCase()} · ${d.power_on_hours ?? '?'} h`).join('\n') + busy };
     }
+    case 'memory': return jobState('memory', 'Tap to test the RAM');
+    case 'cpu': return jobState('cpu', 'Stress test: heat, fan, throttling');
     case 'kbdlight': {
       const k = sm.leds.keyboard;
       return { status: 'untested', lines: k.length ? `Control: ${k.map((x) => x.name).join(', ')}` : 'No software control: test with the Fn key' };
@@ -165,6 +170,37 @@ function autoResults() {
     out[key] = S.results[key] || { status: a.status, summary: a.lines.replace(/\nTap to test$/, '').replace(/\n/g, ' · '), label: TILE_LABELS[key] };
   }
   return out;
+}
+
+// ---------- long tests (RAM, CPU, drive self-test / scan) run on the backend as jobs ----------
+const VERDICT_STATUS = { good: 'pass', warn: 'warn', bad: 'fail' };
+const JOB_DONE = {};                 // kind -> function(job) that records the tile result (tests.js)
+
+function jobState(key, idle) {
+  const j = S.jobs[key];
+  if (j && j.status === 'running') return { status: 'untested', lines: `Running… ${j.progress}%\n${j.message}` };
+  return { status: 'untested', lines: idle };
+}
+async function startJob(key, kind, params = {}) {
+  S.jobs[key] = await api(`/api/jobs/${kind}`, { method: 'POST', body: params });
+  const timer = setInterval(async () => {
+    let j;
+    try { j = await api(`/api/jobs/${S.jobs[key].id}`); } catch (_) { return; }
+    S.jobs[key] = j;
+    if (j.status !== 'running') {
+      clearInterval(timer);
+      if (j.status === 'done' && JOB_DONE[kind]) JOB_DONE[kind](j, key);
+    }
+    if (!modalStack.length) renderTiles();
+  }, 1000);
+  return S.jobs[key];
+}
+function stopJob(key) {
+  const j = S.jobs[key];
+  if (j && j.status === 'running') api(`/api/jobs/${j.id}/cancel`, { method: 'POST' });
+}
+function progressBar(j) {
+  return h('div', { class: 'bar' }, h('i', { style: `width:${j ? j.progress : 0}%` }));
 }
 
 // ---------- startup ----------

@@ -13,9 +13,9 @@ What it checks:
 | Battery health % per pack, cycles, charging | Trackpad: move, clicks, two-finger scroll |
 | SSD/HDD SMART health, hours, wear | Touchscreen dead zones, multi-touch, pen pressure |
 | Which input devices are fitted vs. expected | Screen colours, dead pixels, **burn-in** (grey screens), brightness |
-| | Cameras, speakers L/R, microphone |
-| | Every USB port (with speed), Ethernet link, video out |
-| | Wi-Fi, Bluetooth, LTE modem/SIM, GPS |
+| RAM test (memtester on ~90% of free RAM, all cores) | Cameras, speakers L/R, microphone |
+| CPU stress test: temperature, clock speed, fan, throttling | Every USB port (with speed), Ethernet link, video out |
+| Drive self-test and read-only surface scan (bad / slow sectors) | Wi-Fi, Bluetooth, LTE modem/SIM, GPS |
 | | Grade: overall / screen / case, defect checklist, notes |
 
 Saving a report is optional. It is saved as an HTML file named
@@ -123,10 +123,19 @@ ui/             dashboard (plain HTML/JS, no build step), tests.js = interactive
 profiles/       model YAML files
 live/           Debian live-build config (packages, kiosk autostart, systemd units)
 build.sh        builds dist/benchcheck.iso + BCREPORTS partition
-tests/          pytest unit tests (run on any OS)
+tests/          pytest unit tests and API tests (run on any OS, no hardware needed)
+ci/             vm-boot-test.py: boots the ISO in QEMU and checks the app comes up
 ```
 
-Run the tests: `python -m pip install pytest pyyaml jinja2 && python -m pytest tests`
+Run the tests: `python -m pip install pytest pyyaml jinja2 fastapi httpx && python -m pytest tests`
+(`tests/test_api.py` calls the HTTP API against a pretend CF-33 built from fake `/sys` files.)
+
+Every pull request runs the **build-image** workflow on GitHub: unit tests, the ISO build, then a
+boot test of the ISO as a USB stick in a virtual machine with legacy BIOS, UEFI, and UEFI with
+Secure Boot. Inside the VM only, `benchcheck-selftest.service` calls the API and prints
+`BENCHCHECK-SELFTEST PASS` on the serial port. Each run keeps the ISO and VM screenshots under
+*Artifacts*. To boot-test an ISO yourself on Linux: `sudo apt install qemu-system-x86 ovmf` then
+`python3 ci/vm-boot-test.py dist/benchcheck.iso --firmware uefi`.
 
 Preview the UI on any PC (shows "Unknown unit" without Linux hardware):
 `pip install fastapi uvicorn pyyaml jinja2` then `python -m uvicorn backend.app:app --port 8080`

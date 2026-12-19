@@ -8,7 +8,7 @@ expect:
   pen: optional
   batteries_min: 1
   cameras: optional
-tiles: [system, battery, storage, touch, screen, camera, audio, ports, radios]
+tiles: [system, battery, storage, memory, cpu, touch, screen, camera, audio, ports, radios]
 checklist_extra:
   - Expansion area (barcode / smart card) OK
   - Battery latch OK

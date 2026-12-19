@@ -17,7 +17,7 @@ expect:
   cameras: auto
   wwan: optional
   gps: optional
-tiles: [system, battery, storage, keyboard, kbdlight, trackpad, touch, screen, camera, audio, ports, radios]
+tiles: [system, battery, storage, memory, cpu, keyboard, kbdlight, trackpad, touch, screen, camera, audio, ports, radios]
 checklist:
   - Screen scratches
   - Screen burn / image retention
