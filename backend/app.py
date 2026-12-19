@@ -9,8 +9,9 @@ from pathlib import Path
 from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
-from . import profiles, report
-from .probes import battery, input_events, leds, radios, storage, sysinfo, usb_ports
+from . import jobs, profiles, report
+from .probes import (battery, cpu_stress, disk_tests, input_events, leds, memtest,  # noqa: F401
+                     radios, storage, sysinfo, usb_ports)
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 
@@ -101,6 +102,43 @@ async def get_radio(which: str):
     return await asyncio.to_thread(fn)
 
 
+# ---- long tests: RAM, CPU stress, drive self-test and surface scan (see jobs.py) ----
+@app.get("/api/jobs")
+def list_jobs():
+    return jobs.all_jobs()
+
+
+@app.post("/api/jobs/{kind}")
+def start_job(kind: str, body: dict = Body(default={})):
+    params = dict(body or {})
+    target = str(params.pop("target", "") or "")
+    if kind not in jobs.RUNNERS:
+        raise HTTPException(404, f"unknown test {kind}")
+    try:
+        return jobs.start(kind, target, **params).snapshot()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    except TypeError as e:  # unknown parameter
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str):
+    job = jobs.get(job_id)
+    if job is None:
+        raise HTTPException(404)
+    return job.snapshot()
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str):
+    job = jobs.get(job_id)
+    if job is None:
+        raise HTTPException(404)
+    job.cancel()
+    return job.snapshot()
+
+
 @app.get("/api/report/target")
 async def report_target():
     return await asyncio.to_thread(report.find_target)
@@ -118,6 +156,7 @@ async def save_report(payload: dict = Body(...)):
 def power(action: str):
     if action not in ("poweroff", "reboot"):
         raise HTTPException(404)
+    jobs.cancel_all()  # stop stress tests and drive scans first
     subprocess.Popen(["systemctl", action])
     return {"ok": True}
 

@@ -27,4 +27,28 @@ check summary /api/summary        '"dmi"'
 check storage /api/storage        'BCTEST01'          # the VM's fake internal NVMe drive
 check report  /api/report/target  'BCREPORTS'         # the stick's report partition was found
 
+# The long tests: start each one briefly and check that it finishes with a result.
+job() {  # job <name> <kind> <json settings> <seconds to wait>
+  res=$(python3 - "$API" "$2" "$3" "$4" <<'PY'
+import json, sys, time, urllib.request
+api, kind, body, wait = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+def call(path, data=None):
+    req = urllib.request.Request(api + path, data=data, headers={"Content-Type": "application/json"})
+    return json.load(urllib.request.urlopen(req, timeout=30))
+j = call(f"/api/jobs/{kind}", body.encode())
+end = time.time() + wait
+while j["status"] == "running" and time.time() < end:
+    time.sleep(2)
+    j = call(f"/api/jobs/{j['id']}")
+r = j.get("result") or {}
+print(j["status"], r.get("verdict"), r.get("error") or "", json.dumps(r)[:400])
+PY
+)
+  echo "$1: $res" > "$OUT"
+  case "$res" in "done good"*|"done warn"*) ;; *) fail="$fail $1($(echo "$res" | cut -c1-80))" ;; esac
+}
+job ram  memory '{"size_mb": 64}' 300
+job cpu  cpu    '{"seconds": 15}' 120   # VMs have no temperature sensor, so "warn" is expected
+job scan scan   '{"target": "nvme0n1", "mode": "quick"}' 600
+
 if [ -z "$fail" ]; then say "PASS"; else say "FAIL$fail"; exit 1; fi

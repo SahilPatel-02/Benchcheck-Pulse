@@ -90,3 +90,18 @@ def test_save_report(fake_unit, tmp_path, monkeypatch):
     saved = r.json()["file"]
     assert saved.startswith("CF-33LEPAZT3_1AKSA0001_")
     assert (tmp_path / "REPORTS" / saved).exists()
+
+
+def test_long_tests_api(fake_unit):
+    # memtester / stress-ng are "not installed" here, so the jobs finish at once with a clear message.
+    r = fake_unit.post("/api/jobs/memory", json={"mode": "quick"})
+    assert r.status_code == 200
+    job_id = r.json()["id"]
+    from backend import jobs
+    jobs.wait(jobs.get(job_id))
+    s = fake_unit.get(f"/api/jobs/{job_id}").json()
+    assert s["status"] == "done" and "not installed" in s["result"]["error"]
+    assert fake_unit.post("/api/jobs/format").status_code == 404
+    assert fake_unit.post("/api/jobs/cpu", json={"colour": "red"}).status_code == 400
+    assert fake_unit.get("/api/jobs/nope").status_code == 404
+    assert any(j["id"] == job_id for j in fake_unit.get("/api/jobs").json())
