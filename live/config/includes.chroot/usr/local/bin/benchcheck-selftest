@@ -51,16 +51,6 @@ job ram  memory '{"size_mb": 64}' 300
 job cpu  cpu    '{"seconds": 15}' 120   # VMs have no temperature sensor, so "warn" is expected
 job scan scan   '{"target": "nvme0n1", "mode": "quick"}' 600
 
-# Chromium must be ALLOWED to open the dashboard (its policy blocks every other site).
-# Loads the page in a headless Chromium with the same policies and looks for the dashboard's markup.
-page=$(timeout 120 chromium --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
-  --user-data-dir=/tmp/selftest-chromium --virtual-time-budget=8000 --dump-dom http://127.0.0.1:8080/ 2>/tmp/selftest-chromium.err)
-rc=$?
-echo "chromium exit code $rc, policy files: $(ls /etc/chromium/policies/managed 2>&1 | tr '\n' ' ')" > "$OUT"
-echo "chromium stderr: $(tail -n 15 /tmp/selftest-chromium.err | tr '\n' '|' | head -c 1200)" > "$OUT"
-echo "chromium page: $(echo "$page" | tr '\n' ' ' | head -c 300)" > "$OUT"
-case "$page" in *'id="tiles"'*) ;; *) fail="$fail chromium(page blocked or empty)" ;; esac
-
 # The dashboard itself: cage + Chromium must be running and stay up (not crash-looping).
 ok=0; i=0
 while [ $i -lt 90 ] && [ $ok -lt 5 ]; do

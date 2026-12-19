@@ -22,6 +22,26 @@ jobs:
       - run: python -m pip install pytest pyyaml jinja2 fastapi httpx uvicorn
       - run: python -m pytest -v tests
 
+  browser-policy:
+    # The kiosk browser blocks every address except the dashboard's. Check that with real Debian Chromium
+    # and the real policy file (fast: no image build needed).
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+    steps:
+      - run: apt-get update && apt-get install -y chromium python3 python3-fastapi python3-uvicorn python3-websockets python3-evdev python3-jinja2 python3-yaml python3-serial curl
+      - uses: actions/checkout@v4
+      - name: Install the policy and start the backend and a second web server
+        run: |
+          mkdir -p /etc/chromium/policies/managed /tmp/other
+          cp live/config/includes.chroot/etc/chromium/policies/managed/benchcheck.json /etc/chromium/policies/managed/
+          echo "other site" > /tmp/other/index.html
+          (python3 -m http.server 9000 --bind 127.0.0.1 --directory /tmp/other >/dev/null 2>&1 &)
+          (python3 -m uvicorn backend.app:app --host 127.0.0.1 --port 8080 >/tmp/backend.log 2>&1 &)
+          for i in $(seq 30); do curl -sf http://127.0.0.1:8080/api/battery >/dev/null && break; sleep 1; done
+      - name: Dashboard opens, other sites are blocked
+        run: timeout 300 python3 ci/browser-policy-test.py chromium
+
   image:
     needs: unit-tests
     runs-on: ubuntu-latest
