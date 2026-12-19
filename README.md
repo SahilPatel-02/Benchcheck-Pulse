@@ -13,9 +13,9 @@ What it checks:
 | Battery health % per pack, cycles, charging | Trackpad: move, clicks, two-finger scroll |
 | SSD/HDD SMART health, hours, wear | Touchscreen dead zones, multi-touch, pen pressure |
 | Which input devices are fitted vs. expected | Screen colours, dead pixels, **burn-in** (grey screens), brightness |
-| | Cameras, speakers L/R, microphone |
-| | Every USB port (with speed), Ethernet link, video out |
-| | Wi-Fi, Bluetooth, LTE modem/SIM, GPS |
+| RAM test (memtester on ~90% of free RAM, all cores) | Cameras, speakers L/R, microphone |
+| CPU stress test: temperature, clock speed, fan, throttling | Every USB port (with speed), Ethernet link, video out |
+| Drive self-test and read-only surface scan (bad / slow sectors) | Wi-Fi, Bluetooth, LTE modem/SIM, GPS |
 | | Grade: overall / screen / case, defect checklist, notes |
 
 Saving a report is optional. It is saved as an HTML file named
