@@ -34,7 +34,14 @@ jobs:
       - name: Install the policy and start the backend and a second web server
         run: |
           mkdir -p /etc/chromium/policies/managed /tmp/other
-          cp live/config/includes.chroot/etc/chromium/policies/managed/benchcheck.json /etc/chromium/policies/managed/
+          # The test drives Chromium through DevTools, which the real policy switches off
+          # (DeveloperToolsAvailability), so that one key is left out of the test copy. Everything else is real.
+          python3 -c "
+          import json
+          p = json.load(open('live/config/includes.chroot/etc/chromium/policies/managed/benchcheck.json'))
+          p.pop('DeveloperToolsAvailability')
+          json.dump(p, open('/etc/chromium/policies/managed/benchcheck.json', 'w'), indent=1)
+          print(p)"
           echo "other site" > /tmp/other/index.html
           (python3 -m http.server 9000 --bind 127.0.0.1 --directory /tmp/other >/dev/null 2>&1 &)
           (python3 -m uvicorn backend.app:app --host 127.0.0.1 --port 8080 >/tmp/backend.log 2>&1 &)
