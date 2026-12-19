@@ -1,6 +1,6 @@
 #!/bin/sh
 # Starts the full-screen dashboard: cage (a Wayland kiosk compositor) running Chromium.
-# Called in a loop from ~/.bash_profile on tty1, so closing it just restarts it.
+# Started by benchcheck-kiosk.service (no login), which restarts it if it is closed.
 # If the GPU driver fails (cage exits within a few seconds), the next attempt
 # falls back to software rendering, which works on any display, just slower.
 
@@ -20,6 +20,9 @@ if [ "$FAILS" -ge 2 ]; then
 fi
 export WLR_NO_HARDWARE_CURSORS=1
 export XDG_SESSION_TYPE=wayland
+
+# Running as root (no login), Chromium needs its own sandbox switched off.
+[ "$(id -u)" = 0 ] && EXTRA="$EXTRA --no-sandbox"
 
 START=$(date +%s)
 cage -s -- chromium \

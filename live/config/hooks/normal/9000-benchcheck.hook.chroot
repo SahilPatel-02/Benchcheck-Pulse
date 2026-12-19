@@ -4,6 +4,9 @@ set -e
 
 chmod 0755 /usr/local/bin/benchcheck-kiosk /usr/local/bin/benchcheck-selftest
 systemctl enable benchcheck.service
+# The dashboard starts straight from systemd on the first console. No login step.
+systemctl enable benchcheck-kiosk.service
+systemctl mask getty@tty1.service
 # Only runs inside a virtual machine (automated boot check), never on a real unit.
 systemctl enable benchcheck-selftest.service
 systemctl enable bluetooth.service || true

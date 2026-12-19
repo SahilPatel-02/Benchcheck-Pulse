@@ -51,4 +51,16 @@ job ram  memory '{"size_mb": 64}' 300
 job cpu  cpu    '{"seconds": 15}' 120   # VMs have no temperature sensor, so "warn" is expected
 job scan scan   '{"target": "nvme0n1", "mode": "quick"}' 600
 
+# The dashboard itself: cage + Chromium must be running and stay up (not crash-looping).
+ok=0; i=0
+while [ $i -lt 90 ] && [ $ok -lt 5 ]; do
+  if systemctl is-active --quiet benchcheck-kiosk && pgrep -x cage >/dev/null && pgrep -x chromium >/dev/null; then
+    ok=$((ok + 1)); else ok=0; fi
+  i=$((i + 1)); sleep 2
+done
+if [ $ok -lt 5 ]; then
+  fail="$fail kiosk(dashboard never stayed up)"
+  journalctl -u benchcheck-kiosk -n 25 --no-pager > "$OUT" 2>&1
+fi
+
 if [ -z "$fail" ]; then say "PASS"; else say "FAIL$fail"; exit 1; fi
