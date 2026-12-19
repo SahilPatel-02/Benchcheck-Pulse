@@ -9,6 +9,6 @@
   "MetricsReportingEnabled": false,
   "PromotionalTabsEnabled": false,
   "DeveloperToolsAvailability": 2,
-  "URLAllowlist": ["http://127.0.0.1:8080/*", "blob:*"],
+  "URLAllowlist": ["http://127.0.0.1:8080", "blob:*"],
   "URLBlocklist": ["*"]
 }
