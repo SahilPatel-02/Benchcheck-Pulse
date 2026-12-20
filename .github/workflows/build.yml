@@ -1,8 +1,8 @@
-# Builds the BenchCheck USB image in the cloud and boot-tests it in virtual machines.
+# Builds the BootPulse USB image in the cloud and boot-tests it in virtual machines.
 # Download the image (and VM screenshots) from the run's "Artifacts" section.
 #
 #   unit-tests  pytest, including API tests against a fake laptop (about 1 minute)
-#   image       builds dist/benchcheck.iso with live-build (20-40 minutes)
+#   image       builds dist/bootpulse.iso with live-build (20-40 minutes)
 #   boot-test   boots the ISO as a USB stick in QEMU: legacy BIOS, UEFI, UEFI + Secure Boot
 name: build-image
 on:
@@ -38,9 +38,9 @@ jobs:
           # (DeveloperToolsAvailability), so that one key is left out of the test copy. Everything else is real.
           python3 -c "
           import json
-          p = json.load(open('live/config/includes.chroot/etc/chromium/policies/managed/benchcheck.json'))
+          p = json.load(open('live/config/includes.chroot/etc/chromium/policies/managed/bootpulse.json'))
           p.pop('DeveloperToolsAvailability')
-          json.dump(p, open('/etc/chromium/policies/managed/benchcheck.json', 'w'), indent=1)
+          json.dump(p, open('/etc/chromium/policies/managed/bootpulse.json', 'w'), indent=1)
           print(p)"
           echo "other site" > /tmp/other/index.html
           (python3 -m http.server 9000 --bind 127.0.0.1 --directory /tmp/other >/dev/null 2>&1 &)
@@ -52,7 +52,7 @@ jobs:
         run: |
           python3 -c "
           import json
-          f = '/etc/chromium/policies/managed/benchcheck.json'
+          f = '/etc/chromium/policies/managed/bootpulse.json'
           p = json.load(open(f))
           p['URLAllowlist'] = ['http://127.0.0.1:8080/*']
           json.dump(p, open(f, 'w'))"
@@ -77,15 +77,15 @@ jobs:
         run: |
           cd /tmp
           for f in /boot/grub/grub.cfg /boot/grub/config.cfg /isolinux/isolinux.cfg /isolinux/menu.cfg; do
-            xorriso -osirrox on -indev "$GITHUB_WORKSPACE/dist/benchcheck.iso" -extract "$f" "./$(basename $f)" >/dev/null 2>&1 \
+            xorriso -osirrox on -indev "$GITHUB_WORKSPACE/dist/bootpulse.iso" -extract "$f" "./$(basename $f)" >/dev/null 2>&1 \
               && { echo "== $f"; grep -iE 'timeout|default|menuentry|^label' "./$(basename $f)" | head -20; } || true
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: benchcheck-iso
+          name: bootpulse-iso
           path: |
-            dist/benchcheck.iso
-            dist/benchcheck.iso.sha256
+            dist/bootpulse.iso
+            dist/bootpulse.iso.sha256
           compression-level: 0
 
   boot-test:
@@ -104,10 +104,10 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
       - uses: actions/download-artifact@v4
         with:
-          name: benchcheck-iso
+          name: bootpulse-iso
           path: dist
       - name: Boot the image (${{ matrix.firmware }})
-        run: python3 ci/vm-boot-test.py dist/benchcheck.iso --firmware ${{ matrix.firmware }} --out vm-out
+        run: python3 ci/vm-boot-test.py dist/bootpulse.iso --firmware ${{ matrix.firmware }} --out vm-out
       - uses: actions/upload-artifact@v4
         if: always()
         with:

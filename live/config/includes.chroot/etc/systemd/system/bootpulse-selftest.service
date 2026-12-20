@@ -1,13 +1,13 @@
 [Unit]
-Description=BenchCheck boot self-test (virtual machines only)
+Description=BootPulse boot self-test (virtual machines only)
 # Real units never run this: it is only for the automated VM boot check.
 ConditionVirtualization=vm
-After=benchcheck.service
-Wants=benchcheck.service
+After=bootpulse.service
+Wants=bootpulse.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/benchcheck-selftest
+ExecStart=/usr/local/bin/bootpulse-selftest
 StandardOutput=journal+console
 
 [Install]

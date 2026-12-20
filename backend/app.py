@@ -1,4 +1,4 @@
-"""BenchCheck backend: serves the dashboard UI and reads the hardware.
+"""BootPulse backend: serves the dashboard UI and reads the hardware.
 
 Run (as root, on the unit):  python3 -m uvicorn backend.app:app --host 127.0.0.1 --port 8080
 """
@@ -15,7 +15,7 @@ from .probes import (battery, cpu_stress, disk_tests, input_events, leds, memtes
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 
-app = FastAPI(title="BenchCheck")
+app = FastAPI(title="BootPulse")
 _usb = None
 _cache = {}
 

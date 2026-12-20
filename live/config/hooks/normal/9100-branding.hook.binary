@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs while the ISO is being built (in the build folder, before the image is written).
+# Puts the BootPulse name in the boot menus instead of "Live system". Only the labels change.
+for f in binary/boot/grub/*.cfg binary/isolinux/*.cfg; do
+  [ -f "$f" ] && sed -i 's/Live system/BootPulse by Sahil Patel/g' "$f"
+done
+exit 0

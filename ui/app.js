@@ -1,4 +1,4 @@
-// BenchCheck dashboard: state, tiles, modal helper. Interactive tests are in tests.js.
+// BootPulse dashboard: state, tiles, modal helper. Interactive tests are in tests.js.
 'use strict';
 
 const S = {

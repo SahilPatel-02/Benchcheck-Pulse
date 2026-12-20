@@ -2,7 +2,7 @@
 
 selftest:  asks the drive to test itself (SMART "short" self-test, about 2 minutes).
            The drive's own firmware reads its surface and checks its electronics.
-scan:      BenchCheck reads the drive itself, start to end ("full") or at 512 spots
+scan:      BootPulse reads the drive itself, start to end ("full") or at 512 spots
            spread across it ("quick"). Read errors mean bad sectors; very slow spots
            mean sectors the drive struggles to read.
 

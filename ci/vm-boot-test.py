@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Boots benchcheck.iso in a QEMU virtual machine and checks that the app comes up.
+"""Boots bootpulse.iso in a QEMU virtual machine and checks that the app comes up.
 
 The VM looks like a laptop with the stick plugged in:
   * the ISO is attached as a USB stick (the way it is used for real),
   * an empty 4 GB NVMe drive stands in for the laptop's own drive (serial BCTEST01),
   * the firmware is either legacy BIOS (SeaBIOS) or UEFI (OVMF), optionally with Secure Boot.
 
-Inside the image, benchcheck-selftest.service (VM only) calls the backend API and prints
-"BENCHCHECK-SELFTEST PASS" or "... FAIL <reason>" on the serial port, which we read here.
+Inside the image, bootpulse-selftest.service (VM only) calls the backend API and prints
+"BOOTPULSE-SELFTEST PASS" or "... FAIL <reason>" on the serial port, which we read here.
 
-  python3 ci/vm-boot-test.py dist/benchcheck.iso --firmware uefi-secure --out vm-out
+  python3 ci/vm-boot-test.py dist/bootpulse.iso --firmware uefi-secure --out vm-out
 
 Needs: qemu-system-x86_64, and for UEFI the ovmf package. Uses KVM when /dev/kvm is usable.
 """
@@ -26,7 +26,7 @@ OVMF = {  # (code, vars) as installed by Debian/Ubuntu's "ovmf" package
     # Secure Boot on, with Microsoft's keys enrolled, like a real laptop
     "uefi-secure": ("/usr/share/OVMF/OVMF_CODE_4M.ms.fd", "/usr/share/OVMF/OVMF_VARS_4M.ms.fd"),
 }
-MARK = "BENCHCHECK-SELFTEST"
+MARK = "BOOTPULSE-SELFTEST"
 
 
 def monitor(sock_path, command):
@@ -70,7 +70,7 @@ def main():
         "-serial", f"file:{serial_log}",
         "-monitor", f"unix:{mon},server,nowait",
         "-nic", "user,model=e1000",
-        # the BenchCheck stick, on a USB 3 controller; snapshot=on keeps the ISO unchanged
+        # the BootPulse stick, on a USB 3 controller; snapshot=on keeps the ISO unchanged
         "-device", "qemu-xhci,id=xhci",
         "-drive", f"if=none,id=stick,format=raw,snapshot=on,file={os.path.abspath(a.iso)}",
         "-device", "usb-storage,bus=xhci.0,drive=stick,bootindex=0",

@@ -2,13 +2,13 @@
 # Runs inside the image while it is being built.
 set -e
 
-chmod 0755 /usr/local/bin/benchcheck-kiosk /usr/local/bin/benchcheck-selftest
-systemctl enable benchcheck.service
+chmod 0755 /usr/local/bin/bootpulse-kiosk /usr/local/bin/bootpulse-selftest
+systemctl enable bootpulse.service
 # The dashboard starts straight from systemd on the first console. No login step.
-systemctl enable benchcheck-kiosk.service
+systemctl enable bootpulse-kiosk.service
 systemctl mask getty@tty1.service
 # Only runs inside a virtual machine (automated boot check), never on a real unit.
-systemctl enable benchcheck-selftest.service
+systemctl enable bootpulse-selftest.service
 systemctl enable bluetooth.service || true
 systemctl enable ModemManager.service || true
 
@@ -17,5 +17,5 @@ systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
 
 # Keep the image small.
 rm -rf /usr/share/doc/* /usr/share/man/* /var/cache/apt/archives/*.deb
-find /opt/benchcheck -name '__pycache__' -prune -exec rm -rf {} +
-python3 -m compileall -q /opt/benchcheck/backend || true
+find /opt/bootpulse -name '__pycache__' -prune -exec rm -rf {} +
+python3 -m compileall -q /opt/bootpulse/backend || true
