@@ -189,31 +189,45 @@ TESTS.cpu = () => {
 
 // ---------------- Keyboard ----------------
 function parseLayout(rows) {
-  // "Q" -> KEY_Q; ["KEY_LEFTSHIFT","Shift",2.2]; null -> spacer
+  // "Q" -> KEY_Q; [code, label, width, group]; null -> spacer; {gap: width} -> spacer of that width
   return rows.map((row) => row.map((k) => {
     if (k === null) return { gap: true, w: 1 };
+    if (!Array.isArray(k) && typeof k === 'object') return { gap: true, w: k.gap };
     if (typeof k === 'string') return { code: 'KEY_' + k.toUpperCase(), label: k, w: 1 };
-    return { code: k[0], label: k[1], w: k[2] || 1 };
+    return { code: k[0], label: k[1], w: k[2] || 1, group: k[3] || '' };
   }));
 }
 
 TESTS.keyboard = async () => {
   let layout;
-  try { layout = await (await fetch(`layouts/${S.profile.keyboard_layout || 'laptop-us'}.json`)).json(); }
+  try { layout = await (await fetch(`layouts/${S.profile.keyboard_layout || 'full-us'}.json`)).json(); }
   catch (_) { layout = await (await fetch('layouts/laptop-us.json')).json(); }
   const rows = parseLayout(layout.rows);
-  const keyEls = {}, tested = new Set(), others = new Map();
-  const total = rows.flat().filter((k) => !k.gap).length;
+  const keyEls = {}, keyGroup = {}, tested = new Set(), others = new Map();
+  const need = { numpad: false, media: false, intl: false };      // groups that count as required
+  const isRequired = (code) => !keyGroup[code] || need[keyGroup[code]];
+  const requiredCodes = () => Object.keys(keyEls).filter(isRequired);
   const progress = h('span', { class: 'muted' });
   const othersEl = h('div', { class: 'others' });
   const scanEl = h('div', { class: 'small muted' });
   const devEl = h('div', { class: 'small muted' });
+  // Size the keys so the widest row fits the screen (a full keyboard is about 23 key-widths wide).
+  const unit = Math.max(30, Math.min(56, Math.floor(Math.min(...rows.map((r) => (innerWidth - 56 - (r.length - 1) * 6) / r.reduce((a, k) => a + k.w, 0))))));
   const kb = h('div', { class: 'kb' }, rows.map((r) => h('div', { class: 'row' }, r.map((k) => {
-    const el = h('div', { class: 'key' + (k.gap ? ' gap' : ''), style: `width:${k.w * 56}px` }, k.label || '');
-    if (!k.gap) keyEls[k.code] = el;
+    const el = h('div', { class: 'key' + (k.gap ? ' gap' : '') + (k.group ? ' g-' + k.group : ''), style: `width:${k.w * unit}px;font-size:${unit < 44 ? 11 : 14}px` }, k.label || '');
+    if (!k.gap) { keyEls[k.code] = el; keyGroup[k.code] = k.group; }
     return el;
   }))));
-  const upd = () => { progress.textContent = `${tested.size} / ${total} keys`; };
+  const toggles = h('div', { class: 'chips' });
+  const drawToggles = () => toggles.replaceChildren(...[['numpad', 'Number pad'], ['media', 'Media / Fn keys'], ['intl', 'Extra "< >" key']].map(([g, label]) =>
+    h('button', { class: need[g] ? 'on' : '', onclick: () => { need[g] = !need[g]; drawToggles(); upd(); } }, `${need[g] ? '✓ Must work: ' : 'Optional: '}${label}`)));
+  drawToggles();
+  const upd = () => {
+    const req = requiredCodes();
+    const done = req.filter((c) => tested.has(c)).length, bonus = [...tested].filter((c) => keyEls[c] && !isRequired(c)).length;
+    progress.textContent = `${done} / ${req.length} keys` + (bonus ? ` (+${bonus} optional)` : '');
+    Object.entries(keyEls).forEach(([c, el]) => el.classList.toggle('opt', !isRequired(c)));
+  };
   upd();
   let escTimes = [];
   const ws = new WebSocket(`ws://${location.host}/ws/keyboard`);
@@ -239,11 +253,12 @@ TESTS.keyboard = async () => {
   ws.onerror = () => { devEl.textContent = 'Could not connect to the key reader.'; };
   const body = h('div', {},
     h('p', { class: 'muted' }, 'Press every key. Keys turn blue while held and green once released. A key that stays blue is stuck. Fn combinations (brightness, volume, etc.) appear under “Other keys”. Press Esc three times quickly to close. Keys are captured, so shortcuts cannot close the app.'),
-    kb, othersEl, scanEl, devEl);
+    toggles, kb, othersEl, scanEl, devEl);
   const ref = openModal({ title: 'Keyboard test', body, full: true, onClose: () => ws.close() });
   ref.el.append(h('div', { class: 'mf' }, verdictButtons('keyboard', () => {
-    const missing = Object.keys(keyEls).filter((k) => !tested.has(k)).map((k) => k.replace('KEY_', ''));
-    return `${tested.size}/${total} keys` + (missing.length && missing.length < 15 ? ` · untested: ${missing.join(' ')}` : '');
+    const req = requiredCodes();
+    const missing = req.filter((k) => !tested.has(k)).map((k) => k.replace('KEY_', ''));
+    return `${req.length - missing.length}/${req.length} keys` + (missing.length && missing.length < 15 ? ` · untested: ${missing.join(' ')}` : '');
   }, ref, [progress, h('button', { onclick: () => { tested.clear(); others.clear(); othersEl.replaceChildren(); Object.values(keyEls).forEach((e) => e.classList.remove('ok', 'down')); upd(); } }, 'Reset')])));
 };
 
@@ -373,12 +388,12 @@ TESTS.screen = () => {
   const drawChips = () => chips.replaceChildren(...SCREEN_DEFECTS.map((d) => h('button', { class: defects.has(d) ? 'on' : '', onclick: () => { defects.has(d) ? defects.delete(d) : defects.add(d); drawChips(); } }, d)));
   drawChips();
   const gradeChips = h('div', { class: 'chips' });
-  const drawGrade = () => gradeChips.replaceChildren(...['A', 'B', 'C', 'D'].map((g) => h('button', { class: S.grade.screen === g ? 'on' : '', onclick: () => { S.grade.screen = g; drawGrade(); } }, `Grade ${g}`)));
+  const drawGrade = () => gradeChips.replaceChildren(...GRADES.map((g) => h('button', { class: S.grade.screen === g ? 'on' : '', onclick: () => { S.grade.screen = S.grade.screen === g ? '' : g; drawGrade(); } }, g)));
   drawGrade();
   body.append(h('div', { class: 'section' }, h('h4', {}, 'Defects seen'), chips), h('div', { class: 'section' }, h('h4', {}, 'Screen grade'), gradeChips));
   const save = () => { S.grade.defects = [...new Set([...S.grade.defects.filter((d) => !SCREEN_DEFECTS.includes(d)), ...defects])]; };
   const ref = openModal({ title: 'Screen test', body, onClose: save });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('screen', () => { save(); return [S.grade.screen && `Grade ${S.grade.screen}`, [...defects].join(', ') || 'no defects'].filter(Boolean).join(' · '); }, ref)));
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('screen', () => { save(); return [S.grade.screen && `Screen grade ${S.grade.screen}`, [...defects].join(', ') || 'no defects'].filter(Boolean).join(' · '); }, ref)));
 };
 
 function colorSequence(done) {
@@ -534,6 +549,8 @@ TESTS.radios = () => {
 };
 
 // ---------------- Grade & save ----------------
+// Grades from worst to best.
+const GRADES = ['True', 'Shopify', 'Amazon'];
 TESTS.grade = () => {
   const G = S.grade;
   const chipRow = (field, opts) => {
@@ -551,9 +568,10 @@ TESTS.grade = () => {
   const out = h('div');
   const summaryTbl = kv(Object.entries(autoResults()).map(([, r]) => [r.label, h('span', { class: { pass: 'good', fail: 'bad', warn: 'warnc' }[r.status] || 'muted' }, r.status.toUpperCase())]));
   const body = h('div', {},
-    h('div', { class: 'section' }, h('h4', {}, 'Overall grade'), chipRow('overall', ['A', 'B', 'C', 'D', 'Parts only'])),
-    h('div', { class: 'section' }, h('h4', {}, 'Screen grade'), chipRow('screen', ['A', 'B', 'C', 'D'])),
-    h('div', { class: 'section' }, h('h4', {}, 'Case grade'), chipRow('case', ['A', 'B', 'C', 'D'])),
+    h('p', { class: 'muted' }, 'Grades, worst to best: True → Shopify → Amazon.'),
+    h('div', { class: 'section' }, h('h4', {}, 'Overall grade'), chipRow('overall', [...GRADES, 'Parts only'])),
+    h('div', { class: 'section' }, h('h4', {}, 'Screen grade'), chipRow('screen', GRADES)),
+    h('div', { class: 'section' }, h('h4', {}, 'Case grade'), chipRow('case', GRADES)),
     h('div', { class: 'section' }, h('h4', {}, 'Cosmetic / physical defects'), defectRow),
     h('div', { class: 'section' }, h('h4', {}, 'Tech and notes'), tech, h('div', { style: 'height:8px' }), notes),
     h('div', { class: 'section' }, h('h4', {}, 'Test results'), summaryTbl), out);

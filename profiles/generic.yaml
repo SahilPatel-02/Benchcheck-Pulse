@@ -7,7 +7,7 @@
 #                 auto = show the tile if the device is detected
 name: Generic (auto-detect)
 form_factor: auto            # laptop | tablet | detachable | auto
-keyboard_layout: laptop-us   # file in ui/layouts/
+keyboard_layout: full-us      # file in ui/layouts/ (full-us = every key; laptop-us = plain laptop)
 expect:
   keyboard: auto             # yes | detachable | no | auto
   touchpad: auto
