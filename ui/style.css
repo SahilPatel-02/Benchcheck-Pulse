@@ -95,3 +95,20 @@ svg.chart{width:100%;height:160px;background:#0b0e12;border:1px solid var(--line
 svg.chart polyline{fill:none;stroke-width:2}
 button:disabled{opacity:.4;cursor:default}
 .brandname{font-size:11px;letter-spacing:.14em;color:#5fd38d;font-weight:700}.brandname span{letter-spacing:0;color:var(--muted);font-weight:400;margin-left:6px}
+
+/* screen test */
+.colorscreen .tipspanel{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);width:min(880px,94vw);background:rgba(10,12,16,.88);
+  color:#fff;border:1px solid #3a4352;border-radius:12px;padding:10px 14px;cursor:default;z-index:2}
+.colorscreen .tipspanel.hidden{display:none}
+.colorscreen .tiphead{display:flex;gap:10px;align-items:baseline}
+.colorscreen .count{color:#93a0b0;font-size:13px}
+.colorscreen .ttl{font-weight:700;font-size:18px}
+.colorscreen .look{font-size:15px;margin:6px 0 10px}
+.colorscreen .tipbtns{display:flex;gap:8px;flex-wrap:wrap}
+.colorscreen .tipbtns button{min-height:44px;padding:6px 14px;cursor:pointer}
+.colorscreen .textsample{position:absolute;left:30px;top:20px;right:30px;line-height:1.3;white-space:nowrap;overflow:hidden;font-family:"DejaVu Sans",sans-serif}
+.colorscreen .flipbtn{position:absolute;right:14px;top:14px;cursor:pointer}
+.colorscreen .movingbar{position:absolute;top:0;bottom:0;width:60px;background:#fff;animation:sweep 3s linear infinite}
+@keyframes sweep{from{left:-60px}to{left:100%}}
+ul.guide{margin:0;padding-left:20px} ul.guide li{margin:4px 0;line-height:1.4}
+.colorscreen .tipsbtn{position:absolute;left:14px;bottom:14px;min-height:40px;padding:4px 14px;cursor:pointer;opacity:.35;z-index:2}.colorscreen .tipsbtn:hover,.colorscreen .tipsbtn:active{opacity:1}.colorscreen .tipsbtn.hidden{display:none}

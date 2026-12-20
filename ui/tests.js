@@ -367,17 +367,21 @@ TESTS.touch = () => {
 };
 
 // ---------------- Screen ----------------
-const SCREEN_DEFECTS = ['Dead pixels', 'Stuck / bright pixels', 'Burn-in / image retention', 'Lines', 'Backlight bleed',
-  'Pressure marks / white spots', 'Discoloration / yellowing', 'Delamination / bubbles', 'Scratches'];
+const SCREEN_DEFECTS = ['Dead pixels', 'Stuck / bright pixels', 'Burn-in', 'Image retention', 'Lines', 'Flicker', 'Backlight bleed', 'Clouding / mura',
+  'Pressure marks / white spots', 'Discoloration / yellowing', 'Delamination / bubbles', 'Scratches', 'Cracked glass'];
 
 TESTS.screen = () => {
   const leds = S.summary.leds.screen;
   const body = h('div');
-  const run = () => colorSequence(() => {});
+  const run = () => runScreenSteps(SCREEN_STEPS);
+  const runRetention = () => runScreenSteps(RETENTION_STEPS);
   body.append(
     h('div', { class: 'section' }, h('h4', {}, 'Colour / burn-in test'),
-      h('p', { class: 'muted' }, 'Full-screen colours one after another. Tap, click or press any key for the next one. Burn-in and image retention show best on the 50% and 20% grey screens; look for ghost outlines of old taskbars or app windows. Look closely for dead (black) or stuck (coloured) pixels on each colour.'),
-      h('button', { class: 'primary', onclick: run }, 'Start colour test')),
+      h('p', { class: 'muted' }, `${SCREEN_STEPS.length} full-screen colours and patterns, each with a note on what to look for. Tap, click or press any key for the next one; Left arrow or Back goes back, T hides the tips, Esc exits. Burn-in and image retention show best on the grey screens. Read the guide first if you are new to this.`),
+      h('div', { class: 'row-btns' },
+        h('button', { class: 'primary', onclick: run }, `Start screen test (${SCREEN_STEPS.length} screens)`),
+        h('button', { onclick: runRetention }, 'Image retention check (1 min)'),
+        h('button', { onclick: screenGuide }, 'Screen guide'))),
     leds.length ? h('div', { class: 'section' }, h('h4', {}, 'Brightness'), ...leds.map((l) => {
       const slider = h('input', { type: 'range', min: 5, max: 100, value: Math.round(l.value / l.max * 100) });
       slider.addEventListener('input', () => api('/api/backlight', { method: 'POST', body: { name: l.name, percent: +slider.value } }));
@@ -395,31 +399,6 @@ TESTS.screen = () => {
   const ref = openModal({ title: 'Screen test', body, onClose: save });
   ref.el.append(h('div', { class: 'mf' }, verdictButtons('screen', () => { save(); return [S.grade.screen && `Screen grade ${S.grade.screen}`, [...defects].join(', ') || 'no defects'].filter(Boolean).join(' · '); }, ref)));
 };
-
-function colorSequence(done) {
-  const steps = [
-    ['#000000', 'Black: look for stuck/bright pixels and backlight bleed'], ['#ffffff', 'White: dead pixels, dim areas, pressure marks'],
-    ['#ff0000', 'Red'], ['#00ff00', 'Green'], ['#0000ff', 'Blue'],
-    ['#808080', '50% grey: burn-in / image retention'], ['#333333', '20% grey: burn-in, uneven backlight'],
-    ['linear-gradient(90deg,#000,#fff)', 'Gradient: banding'],
-    ['repeating-conic-gradient(#000 0 25%,#fff 0 50%) 0 0/8px 8px', 'Checkerboard: flicker, lines'],
-  ];
-  let i = 0;
-  const hint = h('div', { class: 'hint' });
-  const el = h('div', { class: 'colorscreen' }, hint);
-  const show = () => {
-    if (i >= steps.length) { el.remove(); removeEventListener('keydown', key, true); done(); return; }
-    el.style.background = steps[i][0];
-    hint.textContent = `${i + 1}/${steps.length} · ${steps[i][1]}`;
-    hint.style.opacity = 1; setTimeout(() => { hint.style.opacity = 0; }, 1800);
-  };
-  const next = () => { i++; show(); };
-  const key = (e) => { e.preventDefault(); if (e.key === 'Escape') { i = steps.length; } next(); };
-  el.addEventListener('pointerdown', next);
-  addEventListener('keydown', key, true);
-  document.body.append(el);
-  show();
-}
 
 // ---------------- Camera ----------------
 TESTS.camera = async () => {
