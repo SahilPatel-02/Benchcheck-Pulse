@@ -18,6 +18,7 @@ What it checks:
 | RAM test (memtester on ~90% of free RAM, all cores) | Cameras, speakers L/R, microphone |
 | CPU stress test: temperature, clock speed, fan, throttling | Every USB port (with speed), Ethernet link, video out |
 | Drive self-test and read-only surface scan (bad / slow sectors) | Wi-Fi, Bluetooth, LTE modem/SIM, GPS |
+| Scan a part's QR code: serial and part numbers go into the report | Screen: 23 colours and patterns with notes on what to look for, plus a guide to display faults |
 | | Grade: overall / screen / case, defect checklist, notes |
 
 Saving a report is optional. It is saved as an HTML file named
@@ -25,6 +26,15 @@ Saving a report is optional. It is saved as an HTML file named
 which you can open on any Windows PC.
 
 ---
+
+**Grades:** the report uses three grades, from worst to best: **True**, **Shopify**, **Amazon**
+(overall, screen and case), plus "Parts only" for the overall grade.
+
+**Keyboard test:** a full keyboard including the number pad, Pause, Scroll Lock, both Win keys and the
+media/Fn keys. The number pad, media keys and the extra "< >" key are optional unless you switch them on in the test.
+
+**Lost on a blocked page?** New tabs open the dashboard. If a browser error page ever shows,
+press **Alt+Left** (back) or **Ctrl+W** (close the tab); **Ctrl+Tab** switches tabs.
 
 ## 1. Build the image (once, on your own PC)
 

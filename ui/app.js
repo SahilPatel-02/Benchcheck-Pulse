@@ -4,6 +4,7 @@
 const S = {
   summary: null, profile: null, storage: null,
   results: {},                       // tileKey -> {status, summary, label}
+  components: [],                    // scanned parts: {part, sn, pn, raw, when}
   jobs: {},                          // 'memory' | 'cpu' | 'selftest:sda' | 'scan:sda' -> latest job state
   grade: { defects: [], screen: '', case: '', overall: '', tech: '', notes: '' },
 };

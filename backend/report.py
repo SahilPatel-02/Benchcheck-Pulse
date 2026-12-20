@@ -100,6 +100,14 @@ TEMPLATE = """<!DOCTYPE html>
 {% else %}<tr><td>No battery detected</td></tr>{% endfor %}
 </table>
 
+{% if components %}
+<h2>Parts (scanned serial and part numbers)</h2>
+<table>
+<tr><th>Part</th><td><b>Serial number</b></td><td><b>Part number</b></td></tr>
+{% for c in components %}<tr><th>{{ c.part }}</th><td>{{ c.sn or "—" }}</td><td>{{ c.pn or "—" }}</td></tr>
+{% endfor %}</table>
+{% endif %}
+
 <h2>Storage</h2>
 <table>
 {% for d in storage.drives %}
@@ -123,7 +131,8 @@ def save(payload: dict, system: dict, battery: dict, storage: dict, profile: dic
     dmi = system.get("dmi", {})
     when = time.strftime("%Y-%m-%d %H:%M")
     html = _tmpl.render(dmi=dmi, system=system, battery=battery, storage=storage, profile=profile,
-                        results=payload.get("results", {}), grade=payload.get("grade", {}), when=when)
+                        results=payload.get("results", {}), grade=payload.get("grade", {}), when=when,
+                        components=[c for c in payload.get("components", []) if isinstance(c, dict)])
     target = find_target()
     os.makedirs(target["dir"], exist_ok=True)
     stem = f"{_safe(dmi.get('product_name'))}_{_safe(dmi.get('product_serial'))}_{time.strftime('%Y%m%d-%H%M%S')}"

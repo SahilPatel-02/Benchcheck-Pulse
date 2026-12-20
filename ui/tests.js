@@ -5,7 +5,7 @@
 // ---------------- System / Battery / Storage (detail views) ----------------
 TESTS.system = () => {
   const s = S.summary.system, d = s.dmi;
-  const ref = openModal({ title: 'System', body: kv([
+  const info = kv([
     ['Vendor / model', `${d.sys_vendor} ${d.product_name}`], ['Version', d.product_version], ['Serial', d.product_serial],
     ['SKU', d.product_sku], ['Family', d.product_family], ['Board', `${d.board_vendor} ${d.board_name} ${d.board_version}`],
     ['BIOS', `${d.bios_vendor} ${d.bios_version} (${d.bios_date})`], ['Chassis', d.chassis_name],
@@ -14,7 +14,16 @@ TESTS.system = () => {
     ['Graphics', s.gpu.join(', ')], ['Displays', s.displays.map((x) => `${x.connector} ${x.resolution}`).join(', ')],
     ['Profile', `${S.profile.name} (${S.profile.id})`],
     ['Input devices', h('div', {}, ...S.summary.inputs.map((i) => h('div', { class: 'small' }, `${i.kind}: ${i.name}`)))],
-  ]) });
+  ]);
+  const scanned = h('div');
+  const drawScanned = () => scanned.replaceChildren(
+    S.components.length ? h('table', { class: 'kv' }, h('tr', {}, h('th', {}, 'Part'), h('th', {}, 'Serial number'), h('th', {}, 'Part number'), h('th', {})),
+      ...S.components.map((c, i) => h('tr', {}, h('td', {}, c.part), h('td', {}, c.sn || '—'), h('td', {}, c.pn || '—'),
+        h('td', {}, h('button', { onclick: () => { S.components.splice(i, 1); drawScanned(); } }, 'Remove'))))) : h('p', { class: 'muted' }, 'No parts scanned yet.'),
+    h('div', { class: 'row-btns' }, h('button', { class: 'primary', onclick: () => scanPartDialog(drawScanned) }, 'Scan part QR code')));
+  drawScanned();
+  const ref = openModal({ title: 'System', body: h('div', {}, info, h('div', { class: 'section' }, h('h4', {}, 'Parts: serial and part numbers'),
+    h('p', { class: 'muted' }, 'Scan the QR code on a part (RAM, battery, drive, screen…) to record its serial number and part number. They are saved in the report.'), scanned)) });
   return ref;
 };
 
@@ -559,7 +568,7 @@ TESTS.grade = () => {
   const saveBtn = h('button', { class: 'primary', onclick: async () => {
     sync(); saveBtn.disabled = true;
     try {
-      const r = await api('/api/report', { method: 'POST', body: { results: autoResults(), grade: G } });
+      const r = await api('/api/report', { method: 'POST', body: { results: autoResults(), grade: G, components: S.components } });
       out.replaceChildren(h('p', { class: r.persistent ? 'good' : 'bad' }, `Saved ${r.file} to ${r.where}.` + (r.persistent ? '' : ' Plug in a USB stick and save again to keep it.')));
     } catch (e) { out.replaceChildren(h('p', { class: 'bad' }, 'Save failed: ' + e.message)); }
     saveBtn.disabled = false;

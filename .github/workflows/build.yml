@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'   # Debian 13 (the image) ships Python 3.13
-      - run: python -m pip install pytest pyyaml jinja2 fastapi httpx uvicorn
+      - run: python -m pip install pytest pyyaml jinja2 fastapi httpx uvicorn qrcode
       - run: python -m pytest -v tests
 
   browser-policy:
