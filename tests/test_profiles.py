@@ -34,7 +34,7 @@ def test_profile_inherits_and_normalizes():
     assert p["expect"]["wwan"] == "optional"       # inherited from generic.yaml
     assert "Screen scratches" in p["checklist"]    # generic checklist ...
     assert "Carry handle OK" in p["checklist"]     # ... plus model extras
-    assert p["keyboard_layout"] == "laptop-us"
+    assert p["keyboard_layout"] == "full-us"
 
 
 def test_tablet_hides_keyboard():
@@ -51,3 +51,24 @@ def test_chromium_policy_allows_the_dashboard_address():
                       "live/config/includes.chroot/etc/chromium/policies/managed/bootpulse.json").read_text())
     assert "http://127.0.0.1:8080" in pol["URLAllowlist"]
     assert not any("/*" in u for u in pol["URLAllowlist"] if u.startswith("http"))
+
+
+def test_keyboard_layouts_are_valid():
+    """Every layout file must parse, use evdev KEY_ names, and not list a key twice."""
+    import json
+    from pathlib import Path
+    for f in (Path(__file__).resolve().parent.parent / "ui" / "layouts").glob("*.json"):
+        rows = json.loads(f.read_text(encoding="utf-8"))["rows"]
+        codes = []
+        for row in rows:
+            for k in row:
+                if k is None or isinstance(k, dict):
+                    continue  # spacer
+                code = "KEY_" + k.upper() if isinstance(k, str) else k[0]
+                assert code.startswith("KEY_"), (f.name, code)
+                codes.append(code)
+        assert len(codes) == len(set(codes)), (f.name, [c for c in codes if codes.count(c) > 1])
+    full = json.loads((Path(__file__).resolve().parent.parent / "ui/layouts/full-us.json").read_text(encoding="utf-8"))
+    flat = [k[0] for r in full["rows"] for k in r if isinstance(k, list)]
+    for needed in ("KEY_KP0", "KEY_KPENTER", "KEY_NUMLOCK", "KEY_PAUSE", "KEY_RIGHTMETA", "KEY_VOLUMEUP", "KEY_F12"):
+        assert needed in flat
