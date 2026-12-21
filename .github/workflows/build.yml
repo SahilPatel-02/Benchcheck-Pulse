@@ -1,5 +1,10 @@
 # Builds the BootPulse USB image in the cloud and boot-tests it in virtual machines.
-# Download the image (and VM screenshots) from the run's "Artifacts" section.
+#
+# Storage: GitHub gives a small free quota for build "artifacts", and one image is 1.7 GB. So the
+# image is only handed from one job to the next (kept 1 day, then deleted by the "cleanup" job).
+# The finished image is published as a GitHub Release (these do not use the artifact quota):
+#   Actions -> build-image -> Run workflow, then download from
+#   https://github.com/<owner>/<repo>/releases/tag/latest-build
 #
 #   unit-tests  pytest, including API tests against a fake laptop (about 1 minute)
 #   image       builds dist/bootpulse.iso with live-build (20-40 minutes)
@@ -10,6 +15,11 @@ on:
   pull_request:
   push:
     tags: ['v*']
+
+# A newer push replaces a build that is still running on the same branch.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   unit-tests:
@@ -87,6 +97,7 @@ jobs:
             dist/bootpulse.iso
             dist/bootpulse.iso.sha256
           compression-level: 0
+          retention-days: 1
 
   boot-test:
     needs: image
@@ -116,3 +127,41 @@ jobs:
             vm-out/*/serial.log
             vm-out/*/result.txt
             vm-out/*/*.png
+          retention-days: 3
+
+  # Publishes the tested image as a GitHub Release (only for a manual run or a version tag).
+  publish:
+    needs: boot-test
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bootpulse-iso
+          path: dist
+      - name: Replace the "latest-build" release with this image
+        run: |
+          gh release delete latest-build --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create latest-build dist/bootpulse.iso dist/bootpulse.iso.sha256 --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title "BootPulse image (latest build)" \
+            --notes "Built from ${GITHUB_SHA::7} on ${GITHUB_REF_NAME}. Flash bootpulse.iso to a USB stick with balenaEtcher, or Rufus in DD mode."
+
+  # The image is only needed while the jobs above run, so remove it to keep the storage quota free.
+  cleanup:
+    needs: [boot-test, publish]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Delete the image artifact of this run
+        run: |
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[]|select(.name=="bootpulse-iso")|.id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" && echo "deleted artifact $id"
+          done
