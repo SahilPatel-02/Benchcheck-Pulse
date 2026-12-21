@@ -15,10 +15,10 @@ What it checks:
 | Battery health % per pack, cycles, charging | Trackpad: move, clicks, two-finger scroll |
 | SSD/HDD SMART health, hours, wear | Touchscreen dead zones, multi-touch, pen pressure |
 | Which input devices are fitted vs. expected | Screen colours, dead pixels, **burn-in** (grey screens), brightness |
-| RAM test (memtester on ~90% of free RAM, all cores) | Cameras, speakers L/R, microphone |
+| RAM test (memtester on ~90% of free RAM, all cores) | Cameras, speakers left/right with volume, microphone with live level and playback |
 | CPU stress test: temperature, clock speed, fan, throttling | Every USB port (with speed), Ethernet link, video out |
 | Drive self-test and read-only surface scan (bad / slow sectors) | Wi-Fi, Bluetooth, LTE modem/SIM, GPS |
-| Scan a part's QR code: serial and part numbers go into the report | Screen: 23 colours and patterns with notes on what to look for, plus a guide to display faults |
+| **QR labels** for every part (unit, battery, RAM, drives, detachable keyboard…): `P/N:…-S/N:…`; scan them later to fill the numbers in | Screen: 23 colours and patterns with notes on what to look for, plus a guide to display faults |
 | | Grade: overall / screen / case, defect checklist, notes |
 
 Saving a report is optional. It is saved as an HTML file named
@@ -149,6 +149,5 @@ Secure Boot. Inside the VM only, `bootpulse-selftest.service` calls the API and 
 *Artifacts*. To boot-test an ISO yourself on Linux: `sudo apt install qemu-system-x86 ovmf` then
 `python3 ci/vm-boot-test.py dist/bootpulse.iso --firmware uefi`.
 
-Preview the UI on any PC (shows "Unknown unit" without Linux hardware):
-`pip install fastapi uvicorn pyyaml jinja2` then `python -m uvicorn backend.app:app --port 8080`
-and open http://127.0.0.1:8080.
+Preview the UI on any PC with a pretend laptop: `python dev/demo_server.py`, then open
+http://127.0.0.1:8090. More ways to test without GitHub Actions: [docs/local-testing.md](docs/local-testing.md).

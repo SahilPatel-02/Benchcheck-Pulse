@@ -28,6 +28,10 @@ def test_parse_common_label_formats():
         '{"sn":"X-99887766","pn":"BAT-7788"}': ("X-99887766", "BAT-7788", "JSON"),
         '{"Serial Number":"ZZ1234567","Part Number":"PP7654321"}': ("ZZ1234567", "PP7654321", "JSON"),
         "https://support.example.com/p?sn=ABCD1234&pn=XYZ-5678": ("ABCD1234", "XYZ-5678", "web address"),
+        "P/N:CF-54J0527VM-S/N:8KTTA82662": ("8KTTA82662", "CF-54J0527VM", "labels"),
+        "P/N:-S/N:ABC12345": ("ABC12345", "", "labels"),
+        "P/N:M471A1K43-S/N:": ("", "M471A1K43", "labels"),
+        "S/N:XYZ98765-P/N:AB-12-CD": ("XYZ98765", "AB-12-CD", "labels"),
         "(01)00012345678905(21)SER998877(240)PART-42": ("SER998877", "PART-42", "GS1"),
     }
     got = node("parse.js", stdin=json.dumps(list(cases)))
@@ -44,7 +48,7 @@ def test_parse_unlabelled_text_is_left_for_the_tech():
 @needs_node
 def test_decode_real_qr_images(tmp_path):
     qrcode = pytest.importorskip("qrcode")
-    for text in ["SN:ABC123456 PN:M471A1K43", '{"sn":"X-99887766","pn":"BAT-7788"}']:
+    for text in ["SN:ABC123456 PN:M471A1K43", '{"sn":"X-99887766","pn":"BAT-7788"}', "P/N:CF-54J0527VM-S/N:8KTTA82662"]:
         qr = qrcode.QRCode(border=4, error_correction=qrcode.constants.ERROR_CORRECT_M)
         qr.add_data(text)
         qr.make(fit=True)

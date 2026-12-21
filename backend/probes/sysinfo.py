@@ -48,6 +48,7 @@ def parse_dmidecode_memory(text: str):
             "speed": fields.get("Speed", ""),
             "manufacturer": fields.get("Manufacturer", ""),
             "part": fields.get("Part Number", ""),
+            "serial": fields.get("Serial Number", ""),
         })
     return modules
 

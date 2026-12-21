@@ -4,17 +4,45 @@
 const S = {
   summary: null, profile: null, storage: null,
   results: {},                       // tileKey -> {status, summary, label}
-  components: [],                    // scanned parts: {part, sn, pn, raw, when}
+  parts: [],                         // parts with QR labels: {part, pn, sn, auto}
   jobs: {},                          // 'memory' | 'cpu' | 'selftest:sda' | 'scan:sda' -> latest job state
   grade: { defects: [], screen: '', case: '', overall: '', tech: '', notes: '' },
 };
 const TESTS = {};                    // tileKey -> open() function (filled by tests.js)
 
 const TILE_LABELS = {
-  system: 'System', battery: 'Battery', storage: 'Storage', memory: 'Memory (RAM)', cpu: 'CPU & cooling', keyboard: 'Keyboard', kbdlight: 'Keyboard light',
-  trackpad: 'Trackpad', touch: 'Touch / pen', screen: 'Screen', camera: 'Camera', audio: 'Audio',
-  ports: 'Ports', radios: 'Radios',
+  battery: 'Battery', storage: 'Storage', memory: 'Memory', cpu: 'Processor & cooling',
+  keyboard: 'Keyboard', kbdlight: 'Keyboard light', trackpad: 'Trackpad', touch: 'Touch & pen',
+  screen: 'Screen', camera: 'Camera', audio: 'Sound', ports: 'Ports', radios: 'Wireless',
+  system: 'System details', parts: 'Parts & QR labels',
 };
+const GROUPS = [
+  ['Power & storage', ['battery', 'storage', 'memory', 'cpu']],
+  ['Input', ['keyboard', 'kbdlight', 'trackpad', 'touch']],
+  ['Display & sound', ['screen', 'camera', 'audio']],
+  ['Connections', ['ports', 'radios']],
+  ['Unit', ['system', 'parts']],
+];
+const INFO_TILES = new Set(['system', 'parts']);     // records, not pass/fail tests
+const ICONS = {                                      // simple 24x24 line icons
+  battery: '<rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2M6 10v4M10 10v4"/>',
+  storage: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 14h18M7 17h.01"/>',
+  memory: '<rect x="2" y="7" width="20" height="9" rx="1.5"/><path d="M6 16v3M10 16v3M14 16v3M18 16v3M6 10v3M11 10v3M16 10v3"/>',
+  cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+  keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+  kbdlight: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.4 1 2.5h6c0-1.1.3-1.8 1-2.5A6 6 0 0 0 12 3z"/>',
+  trackpad: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 15h18M12 15v4"/>',
+  touch: '<path d="M9 11V5a2 2 0 0 1 4 0v5l4 1a2 2 0 0 1 1.5 2.3L17.5 19a2 2 0 0 1-2 1.5H11a2 2 0 0 1-1.6-.8L5 13.5a1.8 1.8 0 0 1 2.7-2.3z"/>',
+  screen: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/>',
+  audio: '<path d="M4 9v6h4l5 4V5L8 9H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
+  ports: '<path d="M12 3v12M8 7l4-4 4 4M5 21h14M8 21v-3h8v3"/>',
+  radios: '<path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01M2 9a14.5 14.5 0 0 1 20 0"/>',
+  system: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20M9 16v4M15 16v4"/>',
+  parts: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z"/>',
+};
+const icon = (key) => h('span', { class: 'ico', html: `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[key] || ''}</svg>` });
+const shortCpu = (m) => String(m || '').replace(/\((R|TM|tm|r)\)/g, '').replace(/\s*(CPU|Processor)\b/gi, '').replace(/\s*@.*$/, '').replace(/\s+/g, ' ').trim();
 // which detected input kind makes a tile "present"
 const TILE_DEVICE = { keyboard: 'keyboard', trackpad: 'touchpad', touch: 'touchscreen' };
 const TILE_EXPECT = { keyboard: 'keyboard', trackpad: 'touchpad', touch: 'touchscreen' };
@@ -83,7 +111,7 @@ function devices(kind) { return (S.summary?.inputs || []).filter((d) => d.kind =
 
 function tileVisible(key) {
   const tiles = S.profile?.tiles || Object.keys(TILE_LABELS);
-  if (!tiles.includes(key) && key !== 'system') return false;
+  if (!tiles.includes(key) && key !== 'system' && key !== 'parts') return false;
   const ex = TILE_EXPECT[key] ? expect(TILE_EXPECT[key]) : 'auto';
   return ex !== 'no';
 }
@@ -96,52 +124,48 @@ function autoState(key) {
     const found = devices(TILE_DEVICE[key]);
     const pens = devices('pen');
     const ex = expect(TILE_EXPECT[key]);
-    const extra = key === 'touch' && pens.length ? `\nPen: ${pens.map((d) => d.name).join(', ')}` : '';
-    if (found.length) return { status: 'untested', lines: found.map((d) => d.name).join('\n') + extra + '\nTap to test' };
-    if (ex === 'yes') return { status: 'fail', lines: 'Expected, but NOT detected' + extra };
-    if (ex === 'detachable') return { status: 'warn', lines: 'Not detected: dock the keyboard, then tap Rescan' };
-    return { status: 'na', lines: 'Not detected (not fitted?)' + extra };
+    const extra = key === 'touch' && pens.length ? ' + pen' : '';
+    if (found.length) return { status: 'untested', lines: (found.length > 1 ? `${found.length} detected` : 'Detected') + extra };
+    if (ex === 'yes') return { status: 'fail', lines: 'Expected, but not detected' + extra };
+    if (ex === 'detachable') return { status: 'warn', lines: 'Not detected. Dock the keyboard, then Rescan' };
+    return { status: 'na', lines: 'Not detected' + extra };
   }
   switch (key) {
     case 'system': {
       const d = sm.system.dmi;
-      return { status: 'pass', lines: `${d.sys_vendor} ${d.product_name}\nSN ${d.product_serial || 'n/a'} · BIOS ${d.bios_version}\n${sm.system.cpu.model}\n${sm.system.memory.total_gb} GB RAM` };
+      return { status: 'untested', lines: [d.bios_version && `BIOS ${d.bios_version}`, d.chassis_name].filter(Boolean).join(' · ') || 'Model, BIOS, board' };
     }
+    case 'parts': return { status: 'untested', lines: S.parts.some((p) => p.pn || p.sn) ? `${S.parts.filter((p) => p.pn || p.sn).length} parts recorded` : 'Part and serial numbers, QR labels' };
     case 'battery': {
       const b = sm.battery; const packs = b.packs || [];
       const min = Number(expect('batteries_min')) || 0;
-      if (!packs.length) return { status: min ? 'fail' : 'warn', lines: 'No battery detected' + (b.ac_online ? '\nOn AC power' : '') };
+      if (!packs.length) return { status: min ? 'fail' : 'warn', lines: 'No battery found' + (b.ac_online ? ' · on mains power' : '') };
       const order = { bad: 3, warn: 2, unknown: 1, good: 0 };
       const worst = packs.reduce((a, p) => (order[p.verdict] > order[a] ? p.verdict : a), 'good');
       let status = { good: 'pass', warn: 'warn', bad: 'fail', unknown: 'warn' }[worst];
       if (packs.length < min) status = 'fail';
-      const lines = packs.map((p) => `${p.name}: health ${p.health_pct ?? '?'}% · ${p.cycles ?? '?'} cycles · ${p.charge_pct ?? '?'}% ${p.status}`);
-      lines.push(b.ac_online === null ? '' : b.ac_online ? 'AC connected' : 'On battery');
+      const lines = packs.map((p) => `${p.health_pct ?? '?'}% health · ${p.cycles ?? '?'} cycles · ${p.charge_pct ?? '?'}%`);
       return { status, lines: lines.join('\n') };
     }
     case 'storage': {
-      if (!S.storage) return { status: 'untested', lines: 'Reading SMART…' };
+      if (!S.storage) return { status: 'untested', lines: 'Reading drives…' };
       const ds = S.storage.drives;
-      if (!ds.length) return { status: 'warn', lines: 'No internal drive detected' };
+      if (!ds.length) return { status: 'warn', lines: 'No internal drive found' };
       const order = { bad: 3, warn: 2, unknown: 1, good: 0 };
       const worst = ds.reduce((a, d) => (order[d.verdict] > order[a] ? d.verdict : a), 'good');
       const busy = Object.entries(S.jobs).filter(([k, j]) => k.includes(':') && j.status === 'running')
-        .map(([k, j]) => `\nRunning ${k.split(':')[0]} on ${j.target}: ${j.progress}%`).join('');
+        .map(([k, j]) => `\n${k.split(':')[0] === 'scan' ? 'Scanning' : 'Testing'} ${j.target}: ${j.progress}%`).join('');
       return { status: { good: 'pass', warn: 'warn', bad: 'fail', unknown: 'warn' }[worst],
-        lines: ds.map((d) => `${d.model || d.device} ${d.size}\n${d.verdict.toUpperCase()} · ${d.power_on_hours ?? '?'} h`).join('\n') + busy };
+        lines: ds.map((d) => `${/\d\s?(GB|TB)/i.test(d.model || '') ? '' : (d.size || '') + ' '}${d.model || d.device} · ${({ good: 'Healthy', warn: 'Check', bad: 'Failing', unknown: 'Unknown' })[d.verdict]}`.trim()).join('\n') + busy };
     }
-    case 'memory': return jobState('memory', 'Tap to test the RAM');
-    case 'cpu': return jobState('cpu', 'Stress test: heat, fan, throttling');
-    case 'kbdlight': {
-      const k = sm.leds.keyboard;
-      return { status: 'untested', lines: k.length ? `Control: ${k.map((x) => x.name).join(', ')}` : 'No software control: test with the Fn key' };
-    }
-    case 'screen':
-      return { status: 'untested', lines: (sm.system.displays || []).map((d) => `${d.connector} ${d.resolution}`).join('\n') + '\nColors, burn-in, brightness' };
-    case 'camera': return { status: 'untested', lines: 'Live preview of each camera' };
-    case 'audio': return { status: 'untested', lines: 'Left / right speakers, microphone' };
-    case 'ports': return { status: 'untested', lines: 'Plug a USB stick into every port' };
-    case 'radios': return { status: 'untested', lines: `Wi-Fi: ${sm.wifi.length ? sm.wifi.join(', ') : 'none'}\nBluetooth, LTE, GPS` };
+    case 'memory': return jobState('memory', `${sm.system.memory.total_gb} GB installed`);
+    case 'cpu': return jobState('cpu', `${shortCpu(sm.system.cpu.model)}`);
+    case 'kbdlight': return { status: 'untested', lines: sm.leds.keyboard.length ? 'Backlight levels' : 'Test with the Fn key' };
+    case 'screen': return { status: 'untested', lines: (sm.system.displays || []).map((d) => d.resolution).filter(Boolean).join(' · ') || 'Colours, burn-in, defects' };
+    case 'camera': return { status: 'untested', lines: 'Live preview' };
+    case 'audio': return { status: 'untested', lines: 'Speakers and microphone' };
+    case 'ports': return { status: 'untested', lines: 'USB, network, video out' };
+    case 'radios': return { status: 'untested', lines: 'Wi-Fi, Bluetooth, mobile data' };
   }
   return { status: 'untested', lines: '' };
 }
@@ -149,26 +173,56 @@ function autoState(key) {
 function renderTiles() {
   const root = $('#tiles');
   root.replaceChildren();
-  for (const key of Object.keys(TILE_LABELS)) {
-    if (!tileVisible(key)) continue;
-    const auto = autoState(key);
-    const manual = S.results[key];
-    const status = manual ? manual.status : auto.status;
-    const lines = manual?.summary ? `${manual.summary}\n${auto.lines}` : auto.lines;
-    const badge = { pass: 'Pass', fail: 'Fail', warn: 'Check', na: 'N/A', untested: 'Not tested' }[status];
-    root.append(h('div', { class: `tile st-${status}`, onclick: () => (TESTS[key] ? TESTS[key]() : null) },
-      h('h3', {}, TILE_LABELS[key], h('span', { class: 'badge' }, badge)),
-      h('div', { class: 'lines' }, lines)));
+  for (const [title, keys] of GROUPS) {
+    const shown = keys.filter(tileVisible);
+    if (!shown.length) continue;
+    root.append(h('section', { class: 'group' }, h('h2', {}, title), h('div', { class: 'tiles' }, shown.map((key) => {
+      const auto = autoState(key);
+      const manual = S.results[key];
+      const status = manual ? manual.status : auto.status;
+      const lines = manual?.summary ? manual.summary : auto.lines;
+      const badge = { pass: 'Pass', fail: 'Fail', warn: 'Check', na: 'N/A', untested: '' }[status];
+      return h('div', { class: `tile st-${status}`, role: 'button', tabindex: 0, onclick: () => (TESTS[key] ? TESTS[key]() : null) },
+        icon(key), h('div', { class: 'txt' }, h('h3', {}, TILE_LABELS[key], h('span', { class: 'badge' }, badge)), h('div', { class: 'lines' }, lines)));
+    }))));
   }
+  renderHero();
+}
+
+// The overview at the top: what the unit is, its main specs, and how far the testing has got.
+function renderHero() {
+  const sm = S.summary, hero = $('#hero');
+  if (!sm) { hero.replaceChildren(h('div', { class: 'unit' }, h('h1', {}, 'Detecting unit…'))); return; }
+  const d = sm.system.dmi;
+  const drives = S.storage?.drives || [];
+  const packs = sm.battery?.packs || [];
+  const health = packs.length ? packs.map((p) => (p.health_pct != null ? p.health_pct + '%' : '?')).join(' + ') + ' health' : 'None found';
+  const specs = [
+    ['Processor', shortCpu(sm.system.cpu.model)],
+    ['Memory', `${sm.system.memory.total_gb} GB`],
+    ['Storage', S.storage ? (drives.length ? drives.map((x) => x.size).filter(Boolean).join(' + ') || `${drives.length} drive(s)` : 'None found') : 'Reading…'],
+    ['Display', (sm.system.displays || []).map((x) => x.resolution).filter(Boolean).join(' · ') || '—'],
+    ['Battery', health],
+  ];
+  const keys = GROUPS.flatMap(([, k]) => k).filter((k) => tileVisible(k) && !INFO_TILES.has(k));
+  const done = keys.filter((k) => S.results[k]), failed = keys.filter((k) => S.results[k]?.status === 'fail');
+  const passed = done.filter((k) => S.results[k].status !== 'fail');
+  const model = `${d.sys_vendor || ''} ${d.product_name || ''}`.trim();
+  hero.replaceChildren(
+    h('div', { class: 'unit' }, h('h1', {}, model || 'Unknown unit'), d.product_serial ? h('span', { class: 'sn' }, `S/N ${d.product_serial}`) : null),
+    h('div', { class: 'specs' }, specs.map(([k, v]) => h('div', { class: 'spec' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v)))),
+    h('div', { class: 'prog' }, h('div', { class: 'big' }, `${done.length}`, h('small', {}, ` of ${keys.length} checked`)),
+      h('div', { class: 'meter2' }, h('i', { class: 'p', style: `width:${keys.length ? passed.length / keys.length * 100 : 0}%` }), h('i', { class: 'f', style: `width:${keys.length ? failed.length / keys.length * 100 : 0}%` })),
+      h('div', { class: 'sub' }, failed.length ? `${failed.length} failed` : done.length ? 'No failures so far' : 'Tap a tile to start')));
 }
 
 // Auto tiles also feed the report, unless the tech overrode them.
 function autoResults() {
   const out = {};
   for (const key of Object.keys(TILE_LABELS)) {
-    if (!tileVisible(key)) continue;
+    if (!tileVisible(key) || key === 'parts') continue;
     const a = autoState(key);
-    out[key] = S.results[key] || { status: a.status, summary: a.lines.replace(/\nTap to test$/, '').replace(/\n/g, ' · '), label: TILE_LABELS[key] };
+    out[key] = S.results[key] || { status: a.status, summary: a.lines.replace(/\n/g, ' · '), label: TILE_LABELS[key] };
   }
   return out;
 }
@@ -208,9 +262,6 @@ function progressBar(j) {
 async function loadSummary() {
   S.summary = await api('/api/summary');
   S.profile = S.summary.profile;
-  const d = S.summary.system.dmi;
-  $('#unit-model').textContent = `${d.sys_vendor} ${d.product_name}`.trim() || 'Unknown unit';
-  $('#unit-sub').textContent = `SN ${d.product_serial || 'n/a'} · ${S.profile.name} · ${d.chassis_name}`;
   const notes = $('#notes');
   notes.hidden = !S.profile.notes;
   notes.textContent = S.profile.notes || '';
@@ -218,7 +269,7 @@ async function loadSummary() {
 }
 
 async function init() {
-  try { await loadSummary(); } catch (e) { $('#unit-model').textContent = 'Backend not reachable: ' + e.message; return; }
+  try { await loadSummary(); } catch (e) { $('#hero').replaceChildren(h('div', { class: 'unit' }, h('h1', {}, 'The test program is not responding'), h('span', { class: 'sn' }, e.message))); return; }
   api('/api/storage').then((s) => { S.storage = s; renderTiles(); }).catch(() => { S.storage = { drives: [] }; renderTiles(); });
   setInterval(async () => {                         // battery charge/AC state changes
     try { S.summary.battery = await api('/api/battery'); if (!modalStack.length) renderTiles(); } catch (_) {}

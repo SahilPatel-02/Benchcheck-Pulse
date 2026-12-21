@@ -12,19 +12,54 @@ TESTS.system = () => {
     ['CPU', `${s.cpu.model} · ${s.cpu.threads} threads`],
     ['Memory', h('div', {}, `${s.memory.total_gb} GB total`, ...s.memory.modules.map((m) => h('div', { class: 'small muted' }, `${m.slot}: ${m.size} ${m.type} ${m.speed} ${m.manufacturer} ${m.part}`)))],
     ['Graphics', s.gpu.join(', ')], ['Displays', s.displays.map((x) => `${x.connector} ${x.resolution}`).join(', ')],
-    ['Profile', `${S.profile.name} (${S.profile.id})`],
-    ['Input devices', h('div', {}, ...S.summary.inputs.map((i) => h('div', { class: 'small' }, `${i.kind}: ${i.name}`)))],
   ]);
-  const scanned = h('div');
-  const drawScanned = () => scanned.replaceChildren(
-    S.components.length ? h('table', { class: 'kv' }, h('tr', {}, h('th', {}, 'Part'), h('th', {}, 'Serial number'), h('th', {}, 'Part number'), h('th', {})),
-      ...S.components.map((c, i) => h('tr', {}, h('td', {}, c.part), h('td', {}, c.sn || '—'), h('td', {}, c.pn || '—'),
-        h('td', {}, h('button', { onclick: () => { S.components.splice(i, 1); drawScanned(); } }, 'Remove'))))) : h('p', { class: 'muted' }, 'No parts scanned yet.'),
-    h('div', { class: 'row-btns' }, h('button', { class: 'primary', onclick: () => scanPartDialog(drawScanned) }, 'Scan part QR code')));
-  drawScanned();
-  const ref = openModal({ title: 'System', body: h('div', {}, info, h('div', { class: 'section' }, h('h4', {}, 'Parts: serial and part numbers'),
-    h('p', { class: 'muted' }, 'Scan the QR code on a part (RAM, battery, drive, screen…) to record its serial number and part number. They are saved in the report.'), scanned)) });
+  const ref = openModal({ title: 'System', body: h('div', {}, info) });
   return ref;
+};
+
+// ---------------- Parts and QR labels ----------------
+// Every part of the unit gets a QR code holding "P/N:<part number>-S/N:<serial number>".
+// Print the label sheet, stick the labels on the parts, and scan them later to fill the numbers in.
+async function loadParts() {
+  if (S.parts.length) return;
+  try { S.parts = await api('/api/parts'); } catch (_) { S.parts = []; }
+}
+TESTS.parts = async () => {
+  await loadParts();
+  const list = h('div', { class: 'parts' });
+  const msg = h('p', { class: 'muted small' });
+  const draw = () => {
+    list.replaceChildren(...S.parts.map((p, i) => {
+      const img = h('img', { class: 'qr', alt: '' });
+      const showQr = () => { const has = p.pn || p.sn; img.hidden = !has; if (has) img.src = `/api/qr.svg?pn=${encodeURIComponent(p.pn)}&sn=${encodeURIComponent(p.sn)}`; };
+      const input = (key, label) => {
+        const el = h('input', { type: 'text', value: p[key], placeholder: label, 'aria-label': `${p.part} ${label}` });
+        let t = 0; el.addEventListener('input', () => { p[key] = el.value.trim(); clearTimeout(t); t = setTimeout(showQr, 250); });
+        return el;
+      };
+      showQr();
+      return h('div', { class: 'card part' }, img,
+        h('div', { class: 'fields' }, h('div', { class: 'partname' }, p.part, p.auto ? h('span', { class: 'tag' }, 'read from the unit') : null),
+          h('label', {}, h('span', {}, 'Part number'), input('pn', 'P/N')), h('label', {}, h('span', {}, 'Serial number'), input('sn', 'S/N')),
+          h('div', { class: 'row-btns' }, h('button', { onclick: () => scanPartDialog(draw, p) }, 'Scan label'),
+            (i >= 4 && !p.auto) ? h('button', { onclick: () => { S.parts.splice(i, 1); draw(); } }, 'Remove') : null)));
+    }));
+  };
+  draw();
+  const body = h('div', {}, h('p', { class: 'muted' }, 'Type or scan the part number and serial number of each part. A QR label appears for it. Scan the label later to fill the numbers in again. Format: P/N:partnumber-S/N:serialnumber'), list, msg);
+  const ref = openModal({ title: 'Parts and QR labels', body });
+  const name = h('input', { type: 'text', placeholder: 'Add another part (e.g. Docking station)' });
+  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') addBtn.click(); });
+  const addBtn = h('button', { onclick: () => { if (!name.value.trim()) return; S.parts.push({ part: name.value.trim(), pn: '', sn: '', auto: false }); name.value = ''; draw(); } }, 'Add');
+  const save = h('button', { class: 'primary', onclick: async () => {
+    save.disabled = true; msg.className = 'muted small'; msg.textContent = 'Saving…';
+    try {
+      const r = await api('/api/labels', { method: 'POST', body: { parts: S.parts } });
+      msg.className = 'good small'; msg.textContent = `Saved ${r.file} on ${r.where}. Open it on a normal computer and print it (Ctrl+P).` + (r.persistent ? '' : ' Warning: this is not on the pen drive and is lost at shutdown.');
+    } catch (e) { msg.className = 'bad small'; msg.textContent = 'Could not save: ' + e.message; }
+    save.disabled = false;
+  } }, 'Save label sheet to the pen drive');
+  ref.el.append(h('div', { class: 'mf' }, name, addBtn, h('div', { class: 'grow' }), h('button', { onclick: () => scanPartDialog(draw) }, 'Scan any label'), save));
 };
 
 TESTS.battery = () => {
@@ -197,21 +232,29 @@ TESTS.cpu = () => {
 };
 
 // ---------------- Keyboard ----------------
-function parseLayout(rows) {
-  // "Q" -> KEY_Q; [code, label, width, group]; null -> spacer; {gap: width} -> spacer of that width
-  return rows.map((row) => row.map((k) => {
-    if (k === null) return { gap: true, w: 1 };
-    if (!Array.isArray(k) && typeof k === 'object') return { gap: true, w: k.gap };
-    if (typeof k === 'string') return { code: 'KEY_' + k.toUpperCase(), label: k, w: 1 };
-    return { code: k[0], label: k[1], w: k[2] || 1, group: k[3] || '' };
-  }));
+function parseLayout(layout) {
+  // Positioned format: {width, height, keys: [[code, label, x, y, w, h, group]]} (units of one key).
+  if (layout.keys) return { w: layout.width, h: layout.height, keys: layout.keys.map((k) => ({ code: k[0], label: k[1], x: k[2], y: k[3], w: k[4], h: k[5], group: k[6] || '' })) };
+  // Row format (laptop-us.json): "Q" -> KEY_Q; [code, label, width, group]; null / {gap: width} -> spacer.
+  const keys = []; let wmax = 0;
+  layout.rows.forEach((row, r) => {
+    let x = 0;
+    for (const k of row) {
+      if (k === null) { x += 1; continue; }
+      if (!Array.isArray(k) && typeof k === 'object') { x += k.gap; continue; }
+      const key = typeof k === 'string' ? { code: 'KEY_' + k.toUpperCase(), label: k, w: 1, group: '' } : { code: k[0], label: k[1], w: k[2] || 1, group: k[3] || '' };
+      keys.push({ ...key, x, y: r * 1.1, h: 1 }); x += key.w;
+    }
+    wmax = Math.max(wmax, x);
+  });
+  return { w: wmax, h: layout.rows.length * 1.1, keys };
 }
 
 TESTS.keyboard = async () => {
   let layout;
   try { layout = await (await fetch(`layouts/${S.profile.keyboard_layout || 'full-us'}.json`)).json(); }
   catch (_) { layout = await (await fetch('layouts/laptop-us.json')).json(); }
-  const rows = parseLayout(layout.rows);
+  const lay = parseLayout(layout);
   const keyEls = {}, keyGroup = {}, tested = new Set(), others = new Map();
   const need = { numpad: false, media: false, intl: false };      // groups that count as required
   const isRequired = (code) => !keyGroup[code] || need[keyGroup[code]];
@@ -220,15 +263,23 @@ TESTS.keyboard = async () => {
   const othersEl = h('div', { class: 'others' });
   const scanEl = h('div', { class: 'small muted' });
   const devEl = h('div', { class: 'small muted' });
-  // Size the keys so the widest row fits the screen (a full keyboard is about 23 key-widths wide).
-  const unit = Math.max(30, Math.min(56, Math.floor(Math.min(...rows.map((r) => (innerWidth - 56 - (r.length - 1) * 6) / r.reduce((a, k) => a + k.w, 0))))));
-  const kb = h('div', { class: 'kb' }, rows.map((r) => h('div', { class: 'row' }, r.map((k) => {
-    const el = h('div', { class: 'key' + (k.gap ? ' gap' : '') + (k.group ? ' g-' + k.group : ''), style: `width:${k.w * unit}px;font-size:${unit < 44 ? 11 : 14}px` }, k.label || '');
-    if (!k.gap) { keyEls[k.code] = el; keyGroup[k.code] = k.group; }
-    return el;
-  }))));
+  // One key unit is as wide as the screen allows (limited by height too), so the keyboard fills the window.
+  const kb = h('div', { class: 'kb' });
+  const place = () => {
+    const availW = Math.max(300, (kb.parentElement ? kb.parentElement.clientWidth : innerWidth) - 8), availH = Math.max(200, innerHeight * 0.58);
+    const u = Math.floor(Math.min(availW / lay.w, availH / lay.h));
+    kb.style.width = `${Math.round(lay.w * u)}px`; kb.style.height = `${Math.round(lay.h * u)}px`;
+    kb.style.setProperty('--u', u + 'px');
+  };
+  for (const k of lay.keys) {
+    const el = h('div', { class: 'key' + (k.group ? ' g-' + k.group : '') + (k.label.length > 3 ? ' long' : ''),
+      style: `left:calc(var(--u) * ${k.x});top:calc(var(--u) * ${k.y});width:calc(var(--u) * ${k.w} - 5px);height:calc(var(--u) * ${k.h} - 5px)` }, k.label);
+    keyEls[k.code] = el; keyGroup[k.code] = k.group;
+    kb.append(el);
+  }
+  addEventListener('resize', place);
   const toggles = h('div', { class: 'chips' });
-  const drawToggles = () => toggles.replaceChildren(...[['numpad', 'Number pad'], ['media', 'Media / Fn keys'], ['intl', 'Extra "< >" key']].map(([g, label]) =>
+  const drawToggles = () => toggles.replaceChildren(...[['numpad', 'Number pad'], ['media', 'Media / Fn keys'], ['intl', 'Extra "< >" key']].filter(([g]) => lay.keys.some((k) => k.group === g)).map(([g, label]) =>
     h('button', { class: need[g] ? 'on' : '', onclick: () => { need[g] = !need[g]; drawToggles(); upd(); } }, `${need[g] ? '✓ Must work: ' : 'Optional: '}${label}`)));
   drawToggles();
   const upd = () => {
@@ -263,7 +314,8 @@ TESTS.keyboard = async () => {
   const body = h('div', {},
     h('p', { class: 'muted' }, 'Press every key. Keys turn blue while held and green once released. A key that stays blue is stuck. Fn combinations (brightness, volume, etc.) appear under “Other keys”. Press Esc three times quickly to close. Keys are captured, so shortcuts cannot close the app.'),
     toggles, kb, othersEl, scanEl, devEl);
-  const ref = openModal({ title: 'Keyboard test', body, full: true, onClose: () => ws.close() });
+  const ref = openModal({ title: 'Keyboard test', body, full: true, onClose: () => { ws.close(); removeEventListener('resize', place); } });
+  requestAnimationFrame(place);
   ref.el.append(h('div', { class: 'mf' }, verdictButtons('keyboard', () => {
     const req = requiredCodes();
     const missing = req.filter((k) => !tested.has(k)).map((k) => k.replace('KEY_', ''));
@@ -622,7 +674,7 @@ TESTS.grade = () => {
   const saveBtn = h('button', { class: 'primary', onclick: async () => {
     sync(); saveBtn.disabled = true;
     try {
-      const r = await api('/api/report', { method: 'POST', body: { results: autoResults(), grade: G, components: S.components } });
+      const r = await api('/api/report', { method: 'POST', body: { results: autoResults(), grade: G, components: S.parts.filter((x) => x.pn || x.sn) } });
       out.replaceChildren(h('p', { class: r.persistent ? 'good' : 'bad' }, `Saved ${r.file} to ${r.where}.` + (r.persistent ? '' : ' Plug in a USB stick and save again to keep it.')));
     } catch (e) { out.replaceChildren(h('p', { class: 'bad' }, 'Save failed: ' + e.message)); }
     saveBtn.disabled = false;

@@ -1,0 +1,50 @@
+"""Preview the BootPulse screens on any computer, with made-up laptop data.
+
+    python dev/demo_server.py          then open http://127.0.0.1:8090 in a browser
+
+Nothing is tested for real: the unit is a pretend Dell laptop, so this is only for looking at the
+screens and trying the buttons. (The keyboard, sound and drive tests need the real USB image.)
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import uvicorn  # noqa: E402
+
+from backend import app as appmod  # noqa: E402
+from backend.probes import audio, battery, input_events, leds, radios, storage, sysinfo  # noqa: E402
+
+DEMO_SYSTEM = {
+    "dmi": {"sys_vendor": "Dell Inc.", "product_name": "Precision 3551", "product_version": "", "product_serial": "8KTTA82",
+            "product_sku": "0A5C", "product_family": "Precision", "board_vendor": "Dell Inc.", "board_name": "0PCPNW",
+            "board_version": "A00", "board_serial": "/8KTTA82/CNCMK0009400A4/", "bios_vendor": "Dell Inc.", "bios_version": "1.9.1",
+            "bios_date": "03/09/2021", "chassis_type": "10", "chassis_serial": "8KTTA82", "chassis_name": "Notebook"},
+    "cpu": {"model": "Intel(R) Core(TM) i7-10850H CPU @ 2.70GHz", "threads": 12},
+    "memory": {"total_gb": 15.2, "modules": [
+        {"slot": "DIMM A", "size": "8 GB", "type": "DDR4", "speed": "3200 MT/s", "manufacturer": "SK Hynix", "part": "HMA81GS6DJR8N-XN", "serial": "4A2B9C10"},
+        {"slot": "DIMM B", "size": "8 GB", "type": "DDR4", "speed": "3200 MT/s", "manufacturer": "SK Hynix", "part": "HMA81GS6DJR8N-XN", "serial": "4A2B9C77"}]},
+    "gpu": ["Intel UHD Graphics"], "displays": [{"connector": "eDP-1", "resolution": "1920x1080"}],
+}
+DEMO_BATTERY = {"ac_online": True, "packs": [{"name": "BAT0", "status": "Charging", "charge_pct": 86, "health_pct": 92, "verdict": "good", "unit": "Wh",
+                "design": 68.0, "full": 62.6, "now": 53.8, "cycles": 214, "manufacturer": "SMP", "model": "DELL 7FHHV", "serial": "4123", "technology": "Li-ion", "voltage_v": 12.1}]}
+DEMO_STORAGE = {"drives": [{"model": "Samsung SSD 980 PRO 512GB", "serial": "S5GXNX0T123", "firmware": "5B2QGXA7", "capacity_gb": 512, "smart_passed": True,
+                "power_on_hours": 1204, "power_cycles": 301, "temperature_c": 38, "reallocated": 0, "pending": 0, "uncorrectable": 0,
+                "nvme_used_pct": 3, "nvme_media_errors": 0, "verdict": "good", "device": "nvme0n1", "transport": "nvme", "size": "512G"}]}
+DEMO_INPUTS = [{"kind": "keyboard", "name": "AT Translated Set 2 keyboard"}, {"kind": "touchpad", "name": "DELL09C2:00 0488:121F Touchpad"}]
+DEMO_AUDIO = {"server": True, "default_sink": "spk", "default_source": "mic", "cards": "",
+              "sinks": [{"name": "spk", "description": "Built-in Audio Speaker", "mute": False, "volume_pct": 85, "port": "speaker", "ports": []}],
+              "sources": [{"name": "mic", "description": "Built-in Audio Digital Microphone", "mute": False, "volume_pct": 90, "port": "mic", "ports": []}]}
+
+sysinfo.collect = lambda: DEMO_SYSTEM
+battery.collect = lambda: DEMO_BATTERY
+storage.collect = lambda: DEMO_STORAGE
+input_events.list_devices = lambda: DEMO_INPUTS
+leds.collect = lambda: {"screen": [], "keyboard": [{"name": "dell::kbd_backlight", "max": 2, "level": 0}]}
+radios.rfkill = lambda: []
+radios.wifi_interfaces = lambda: ["wlp60s0"]
+audio.list_devices = lambda: DEMO_AUDIO
+appmod._cache.clear()
+
+if __name__ == "__main__":
+    uvicorn.run(appmod.app, host="127.0.0.1", port=int(os.environ.get("PORT", "8090")), log_level="warning")

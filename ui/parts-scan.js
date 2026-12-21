@@ -51,6 +51,20 @@ function parsePartCode(text) {
     out.sn = ai['21'] || ''; out.pn = ai['240'] || ai['01'] || '';
     out.how = 'GS1'; return out;
   }
+  // 3b. BootPulse's own labels: "P/N:CF-54J0527VM-S/N:8KTTA82662". The part number may itself contain
+  //     dashes, so the text is cut at each "P/N:" / "S/N:" tag (a colon or = must follow the tag).
+  const tag = /(^|[\s\-_|;,])(p\/n|s\/n|pn|sn|part number|part no|serial number|serial no|serial)\s*[:=]\s*/gi;
+  const marks = []; let m;
+  while ((m = tag.exec(raw))) marks.push({ key: m[2].toLowerCase(), start: m.index + m[1].length, end: tag.lastIndex });
+  if (marks.length) {
+    marks.forEach((mk, i) => {
+      const value = raw.slice(mk.end, i + 1 < marks.length ? marks[i + 1].start : raw.length).replace(/[\s\-_|;,]+$/, '').trim();
+      if (!value) return;
+      const isSn = mk.key === 's/n' || mk.key === 'sn' || mk.key.startsWith('serial');
+      if (isSn && !out.sn) out.sn = value; else if (!isSn && !out.pn) out.pn = value;
+    });
+    if (out.sn || out.pn) { out.how = 'labels'; return out; }
+  }
   // 4. Labels in the text: "SN: ABC123 PN: XYZ-9", "S/N ABC123", "Serial Number: ...", one per line or on one line
   const sn = raw.match(SN_RE), pn = raw.match(PN_RE);
   if (sn) out.sn = sn[1];
@@ -59,46 +73,38 @@ function parsePartCode(text) {
   return out;   // nothing recognised: the tech picks which field the text belongs to
 }
 
-// ---------- which part is it? ----------
-function partChoices() {
-  const out = [];
-  const sys = S.summary?.system;
-  for (const m of sys?.memory?.modules || []) out.push(`RAM ${m.slot}${m.size ? ` (${m.size})` : ''}`);
-  if (!(sys?.memory?.modules || []).length) out.push('RAM module');
-  for (const p of S.summary?.battery?.packs || []) out.push(`Battery ${p.name}`);
-  for (const d of S.storage?.drives || []) out.push(`Drive ${d.device}`);
-  out.push('Screen / display', 'Keyboard', 'Motherboard', 'CPU', 'Wi-Fi card', 'Charger', 'Other');
-  return [...new Set(out)];
-}
-
 // ---------- the scanner window ----------
-function scanPartDialog(onSaved) {
+// scanPartDialog(onSaved, row): scan (or type) one code and put its numbers into `row`
+// (one entry of S.parts: {part, pn, sn}). Without `row` the tech chooses which part it belongs to.
+function scanPartDialog(onSaved, row) {
   const video = h('video', { autoplay: true, playsinline: true, muted: true, class: 'scanvideo' });
   const canvas = document.createElement('canvas');
   const status = h('p', { class: 'muted' }, 'Starting the camera…');
   const camList = h('div', { class: 'chips' });
   const result = h('div');
-  let stream = null, running = false, cams = [];
+  let stream = null, running = false, cams = [], ref = null;
 
   const stop = () => { running = false; if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; };
 
   const found = (text) => {
     const p = parsePartCode(text);
-    const sn = h('input', { type: 'text', value: p.sn, placeholder: 'Serial number (SN)' });
-    const pn = h('input', { type: 'text', value: p.pn, placeholder: 'Part number (PN)' });
-    const part = h('select', {}, ...partChoices().map((c) => h('option', { value: c }, c)));
-    const raw = h('pre', { class: 'out' }, p.raw);
+    const sn = h('input', { type: 'text', value: p.sn, placeholder: 'Serial number (S/N)' });
+    const pn = h('input', { type: 'text', value: p.pn, placeholder: 'Part number (P/N)' });
+    const part = row ? null : h('select', {}, ...S.parts.map((c, i) => h('option', { value: i }, c.part)));
     const note = p.how ? `Read the ${p.how}.` : 'This code has no labels, so choose where the text belongs.';
     result.replaceChildren(
-      h('p', { class: p.sn || p.pn ? 'good' : 'warnc' }, `QR code read. ${note}`), raw,
-      h('div', { class: 'row-btns' }, h('button', { onclick: () => { sn.value = p.raw; } }, 'Use the text as SN'), h('button', { onclick: () => { pn.value = p.raw; } }, 'Use the text as PN')),
-      kv([['Part', part], ['Serial number', sn], ['Part number', pn]]),
+      h('p', { class: p.sn || p.pn ? 'good' : 'warnc' }, `QR code read. ${note}`), h('pre', { class: 'out' }, p.raw),
+      h('div', { class: 'row-btns' }, h('button', { onclick: () => { sn.value = p.raw; } }, 'Use the text as S/N'), h('button', { onclick: () => { pn.value = p.raw; } }, 'Use the text as P/N')),
+      kv([row ? ['Part', row.part] : ['Part', part], ['Part number (P/N)', pn], ['Serial number (S/N)', sn]]),
       h('div', { class: 'row-btns' },
         h('button', { class: 'pass', onclick: () => {
-          S.components.push({ part: part.value, sn: sn.value.trim(), pn: pn.value.trim(), raw: p.raw, when: new Date().toLocaleTimeString() });
-          result.replaceChildren(h('p', { class: 'good' }, `Saved ${part.value}. Scan another part, or close this window.`));
-          running = true; loop(); if (onSaved) onSaved();
-        } }, 'Save this part'),
+          const target = row || S.parts[Number(part.value)];
+          target.pn = pn.value.trim(); target.sn = sn.value.trim();
+          if (onSaved) onSaved();
+          if (row) { ref.close(); return; }
+          result.replaceChildren(h('p', { class: 'good' }, `Saved ${target.part}. Scan another part, or close this window.`));
+          running = true; loop();
+        } }, 'Save'),
         h('button', { onclick: () => { result.replaceChildren(); running = true; loop(); } }, 'Scan again')));
     result.scrollIntoView({ block: 'nearest' });
   };
@@ -137,7 +143,7 @@ function scanPartDialog(onSaved) {
   typed.addEventListener('keydown', (e) => { if (e.key === 'Enter' && typed.value.trim()) { running = false; found(typed.value); typed.value = ''; } });
 
   const body = h('div', {}, status, video, camList, h('div', { class: 'section' }, h('h4', {}, 'Type or USB scanner'), typed), result);
-  openModal({ title: 'Scan a part QR code', body, onClose: stop });
+  ref = openModal({ title: row ? `Scan: ${row.part}` : 'Scan a part QR code', body, onClose: stop });
   start();
 }
 
