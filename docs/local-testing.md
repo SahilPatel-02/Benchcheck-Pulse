@@ -45,10 +45,11 @@ balenaEtcher (or Rufus in "DD Image" mode), then boot the laptop from the stick.
 
 The private repo has a small storage allowance and one image is about 1.7 GB, so the workflow:
 
-- keeps the image as a build artifact for **1 day** only, and deletes it as soon as the tests have finished;
-- publishes the image to the **Releases** page (`latest-build`) when you start the workflow by hand
-  (Actions, then *build-image*, then *Run workflow*). Releases do not count against the artifact allowance;
-- keeps the small VM logs and screenshots for 3 days.
+- does **not** store the image as an artifact at all. The build hands it to the test jobs through a temporary
+  Release (`ci-<number>`), which does not count against the allowance, and deletes it when the tests finish;
+- publishes the tested image to the **Releases** page (`latest-build`) when you start the workflow by hand
+  (Actions, then *build-image*, then *Run workflow*);
+- keeps only the small VM logs and screenshots, for 3 days.
 
 If Actions ever says the storage is full, delete old artifacts: repository **Settings, then Actions, then General**
 shows usage, and each finished run has a bin icon next to its artifacts.
