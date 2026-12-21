@@ -10,7 +10,7 @@ from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
 from . import jobs, profiles, report
-from .probes import (battery, cpu_stress, disk_tests, input_events, leds, memtest,  # noqa: F401
+from .probes import (audio, battery, cpu_stress, disk_tests, input_events, leds, memtest,  # noqa: F401
                      radios, storage, sysinfo, usb_ports)
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
@@ -137,6 +137,19 @@ def cancel_job(job_id: str):
         raise HTTPException(404)
     job.cancel()
     return job.snapshot()
+
+
+# ---- sound: devices and volume (the tests themselves are jobs: tone, mic, playback) ----
+@app.get("/api/audio")
+async def get_audio():
+    return await asyncio.to_thread(audio.list_devices)
+
+
+@app.post("/api/audio/volume")
+def set_audio_volume(body: dict = Body(...)):
+    if not audio.set_volume(float(body.get("percent", 80)), str(body.get("sink") or "")):
+        raise HTTPException(400, "could not set the volume")
+    return {"ok": True}
 
 
 @app.get("/api/report/target")

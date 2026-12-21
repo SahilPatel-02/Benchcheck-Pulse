@@ -1,6 +1,6 @@
 [Unit]
 Description=BootPulse dashboard (full-screen kiosk on the first console)
-After=bootpulse.service systemd-user-sessions.service systemd-udev-settle.service
+After=bootpulse.service bootpulse-audio.service systemd-user-sessions.service systemd-udev-settle.service
 Wants=bootpulse.service
 # The kiosk takes over the first console, so no login prompt runs there.
 Conflicts=getty@tty1.service
@@ -16,8 +16,7 @@ User=root
 Environment=HOME=/root
 Environment=XDG_RUNTIME_DIR=/run/bootpulse-xdg
 Environment=LIBSEAT_BACKEND=builtin
-RuntimeDirectory=bootpulse-xdg
-RuntimeDirectoryMode=0700
+Environment=PULSE_SERVER=unix:/run/bootpulse-xdg/pulse/native
 TTYPath=/dev/tty1
 StandardInput=tty-force
 StandardOutput=journal

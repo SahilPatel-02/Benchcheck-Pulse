@@ -2,8 +2,11 @@
 # Runs inside the image while it is being built.
 set -e
 
-chmod 0755 /usr/local/bin/bootpulse-kiosk /usr/local/bin/bootpulse-selftest
+chmod 0755 /usr/local/bin/bootpulse-kiosk /usr/local/bin/bootpulse-selftest /usr/local/bin/bootpulse-audio
 systemctl enable bootpulse.service
+systemctl enable bootpulse-audio.service
+# PipeWire normally starts per user; BootPulse runs it as a system service instead.
+systemctl --global mask pipewire.socket pipewire-pulse.socket pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null || true
 # The dashboard starts straight from systemd on the first console. No login step.
 systemctl enable bootpulse-kiosk.service
 systemctl mask getty@tty1.service
