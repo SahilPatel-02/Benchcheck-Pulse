@@ -55,8 +55,8 @@ job scan scan   '{"target": "nvme0n1", "mode": "quick"}' 600
 # tone and recording tests must run to the end. (A VM microphone is silent, so a "bad"
 # verdict is expected there; an error is not.)
 snd=$(curl -sf --max-time 30 "$API/api/audio")
-echo "audio: $(echo "$snd" | head -c 500)" > "$OUT"
-echo "$snd" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d["sinks"] and d["sources"] else 1)' \
+printf "audio: %s\n" "$(printf %s "$snd" | head -c 500)" > "$OUT"
+printf %s "$snd" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d["sinks"] and d["sources"] else 1)' \
   || fail="$fail audio(no speaker or microphone found)"
 job tone      tone '{"target": "both"}' 60
 job mic       mic  '{"seconds": 2}' 60 any
