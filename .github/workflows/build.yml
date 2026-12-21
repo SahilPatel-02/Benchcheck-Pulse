@@ -1,4 +1,4 @@
-# Builds the BootPulse USB image in the cloud and boot-tests it in virtual machines.
+# Builds the Pulse USB image in the cloud and boot-tests it in virtual machines.
 #
 # Storage: GitHub gives a small free quota for build "artifacts", and one image is 1.7 GB. So the
 # image is NOT stored as an artifact. The image job puts it in a temporary GitHub Release (tag
@@ -8,7 +8,7 @@
 #   https://github.com/<owner>/<repo>/releases/tag/latest-build
 #
 #   unit-tests  pytest, including API tests against a fake laptop (about 1 minute)
-#   image       builds dist/bootpulse.iso with live-build (20-40 minutes)
+#   image       builds dist/pulse.iso with live-build (20-40 minutes)
 #   boot-test   boots the ISO as a USB stick in QEMU: legacy BIOS, UEFI, UEFI + Secure Boot
 name: build-image
 on:
@@ -49,9 +49,9 @@ jobs:
           # (DeveloperToolsAvailability), so that one key is left out of the test copy. Everything else is real.
           python3 -c "
           import json
-          p = json.load(open('live/config/includes.chroot/etc/chromium/policies/managed/bootpulse.json'))
+          p = json.load(open('live/config/includes.chroot/etc/chromium/policies/managed/pulse.json'))
           p.pop('DeveloperToolsAvailability')
-          json.dump(p, open('/etc/chromium/policies/managed/bootpulse.json', 'w'), indent=1)
+          json.dump(p, open('/etc/chromium/policies/managed/pulse.json', 'w'), indent=1)
           print(p)"
           echo "other site" > /tmp/other/index.html
           (python3 -m http.server 9000 --bind 127.0.0.1 --directory /tmp/other >/dev/null 2>&1 &)
@@ -63,7 +63,7 @@ jobs:
         run: |
           python3 -c "
           import json
-          f = '/etc/chromium/policies/managed/bootpulse.json'
+          f = '/etc/chromium/policies/managed/pulse.json'
           p = json.load(open(f))
           p['URLAllowlist'] = ['http://127.0.0.1:8080/*']
           json.dump(p, open(f, 'w'))"
@@ -92,13 +92,13 @@ jobs:
         run: |
           cd /tmp
           for f in /boot/grub/grub.cfg /boot/grub/config.cfg /isolinux/isolinux.cfg /isolinux/menu.cfg; do
-            xorriso -osirrox on -indev "$GITHUB_WORKSPACE/dist/bootpulse.iso" -extract "$f" "./$(basename $f)" >/dev/null 2>&1 \
+            xorriso -osirrox on -indev "$GITHUB_WORKSPACE/dist/pulse.iso" -extract "$f" "./$(basename $f)" >/dev/null 2>&1 \
               && { echo "== $f"; grep -iE 'timeout|default|menuentry|^label' "./$(basename $f)" | head -20; } || true
           done
       - name: Hand the image to the test jobs (temporary release, not an artifact)
         run: |
           gh release delete "ci-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "ci-$GITHUB_RUN_ID" dist/bootpulse.iso dist/bootpulse.iso.sha256 --repo "$GITHUB_REPOSITORY" \
+          gh release create "ci-$GITHUB_RUN_ID" dist/pulse.iso dist/pulse.iso.sha256 --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease --title "temporary build $GITHUB_RUN_ID" --notes "Temporary: deleted when the build finishes."
 
   boot-test:
@@ -120,7 +120,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release download "ci-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir dist
       - name: Boot the image (${{ matrix.firmware }})
-        run: python3 ci/vm-boot-test.py dist/bootpulse.iso --firmware ${{ matrix.firmware }} --out vm-out
+        run: python3 ci/vm-boot-test.py dist/pulse.iso --firmware ${{ matrix.firmware }} --out vm-out
       - uses: actions/upload-artifact@v4
         if: always()
         continue-on-error: true      # small logs; a full quota must not fail the build
@@ -146,9 +146,9 @@ jobs:
         run: |
           gh release download "ci-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir dist
           gh release delete latest-build --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
-          gh release create latest-build dist/bootpulse.iso dist/bootpulse.iso.sha256 --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --prerelease --title "BootPulse image (latest build)" \
-            --notes "Built from ${GITHUB_SHA::7} on ${GITHUB_REF_NAME}. Flash bootpulse.iso to a USB stick with balenaEtcher, or Rufus in DD mode."
+          gh release create latest-build dist/pulse.iso dist/pulse.iso.sha256 --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title "Pulse image (latest build)" \
+            --notes "Built from ${GITHUB_SHA::7} on ${GITHUB_REF_NAME}. Flash pulse.iso to a USB stick with balenaEtcher, or Rufus in DD mode."
 
   # The temporary image release is only needed while the jobs above run.
   cleanup:

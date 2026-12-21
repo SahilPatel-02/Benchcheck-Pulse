@@ -1,4 +1,4 @@
-# Testing BootPulse without GitHub Actions
+# Testing Pulse without GitHub Actions
 
 GitHub Actions is only one way to build and test. You can do all of it on your own PC. From quickest to slowest:
 
@@ -27,14 +27,14 @@ python -m pytest tests
 Needs Linux. On Windows use WSL (see the README, step 1).
 
 ```
-sudo ./build.sh                       # makes dist/bootpulse.iso
+sudo ./build.sh                       # makes dist/pulse.iso
 sudo apt install qemu-system-x86 ovmf
-python3 ci/vm-boot-test.py dist/bootpulse.iso --firmware uefi    # the same boot test the cloud runs
-dev/boot-vm.sh dist/bootpulse.iso     # or: open it in a window and click around
+python3 ci/vm-boot-test.py dist/pulse.iso --firmware uefi    # the same boot test the cloud runs
+dev/boot-vm.sh dist/pulse.iso     # or: open it in a window and click around
 ```
 
 On Windows without WSL you can install QEMU (https://www.qemu.org/download/#windows) and run
-`qemu-system-x86_64 -m 4096 -drive file=dist\bootpulse.iso,format=raw,media=disk` to see the boot.
+`qemu-system-x86_64 -m 4096 -drive file=dist\pulse.iso,format=raw,media=disk` to see the boot.
 VMs have no real keyboard LEDs, battery or sensors, so the final check is always the pen drive in a real laptop.
 
 ## 4. Flash and try it on a real laptop

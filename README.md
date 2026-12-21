@@ -1,4 +1,4 @@
-# BootPulse
+# Pulse
 
 *Hardware diagnostics that boot from a USB stick. Made by Sahil Patel.*
 
@@ -22,7 +22,7 @@ What it checks:
 | | Grade: overall / screen / case, defect checklist, notes |
 
 Saving a report is optional. It is saved as an HTML file named
-`Model_Serial_date.html` in the `REPORTS` folder on the stick's **BPREPORTS** drive,
+`Model_Serial_date.html` in the `REPORTS` folder on the stick's **PULSEREPORT** drive,
 which you can open on any Windows PC.
 
 ---
@@ -47,20 +47,20 @@ You need Linux to build it. On Windows the easiest way is WSL:
    Reboot when asked. After the reboot, a Debian window opens: choose a username and password.
 2. In the Debian window, go to the project and build it:
    ```
-   cd /mnt/c/Users/<you>/bootpulse   # the folder where you saved this project
+   cd /mnt/c/Users/<you>/pulse   # the folder where you saved this project
    sudo ./build.sh
    ```
    The first build takes about 20–40 minutes because it downloads packages. Later builds are faster.
-   The result is `dist\bootpulse.iso` inside that folder (about 1.5 GB).
+   The result is `dist\pulse.iso` inside that folder (about 1.5 GB).
 
 **No WSL?** Put the project on GitHub, open **Actions → build-image → Run workflow**,
-and download `bootpulse-iso` from the finished run.
+and download `pulse-iso` from the finished run.
 
 ## 2. Write it to a USB stick
 
 Use a stick of 4 GB or more. **Everything on the stick is erased.**
 
-- **balenaEtcher** (simplest): *Flash from file* → `bootpulse.iso` → pick the stick → *Flash*.
+- **balenaEtcher** (simplest): *Flash from file* → `pulse.iso` → pick the stick → *Flash*.
 - **Rufus**: pick the ISO, click *Start*, and when asked choose **"Write in DD Image mode"**.
   ISO mode drops the reports partition.
 
@@ -93,7 +93,8 @@ Tips:
 | Wi-Fi "hard blocked" | Turn on the unit's wireless switch, or check the BIOS wireless settings. |
 | LTE modem not found | Wait 30 s after boot and test again. Some modules are disabled in the BIOS. |
 | Report says "temporary memory" | The stick was written in Rufus ISO mode. Re-flash it in DD mode, or plug in a second USB stick and save again. |
-| Need a shell | Press **Ctrl+Alt+F2** (user `tech`, password `live`; `sudo` works). Ctrl+Alt+F1 goes back. |
+| Need a shell | Tap **Console** at the top of the dashboard, or press **Ctrl+Alt+F2**. On many laptops the F-keys are media keys, so press **Ctrl+Alt+Fn+F2**. Log in as `tech`, password `live` (`sudo` works). To return: **Ctrl+Alt+F1**, or type `sudo chvt 1`. |
+| Storage shows no drive | The BIOS probably has the drive controller in **RAID / Intel RST** mode: set it to **AHCI**. If the BIOS itself warned about the drive (SMART), the drive is failing. |
 
 ---
 
@@ -134,7 +135,7 @@ backend/        Python FastAPI service (runs as root on the unit, port 8080)
 ui/             dashboard (plain HTML/JS, no build step), tests.js = interactive tests
 profiles/       model YAML files
 live/           Debian live-build config (packages, kiosk autostart, systemd units)
-build.sh        builds dist/bootpulse.iso + BPREPORTS partition
+build.sh        builds dist/pulse.iso + PULSEREPORT partition
 tests/          pytest unit tests and API tests (run on any OS, no hardware needed)
 ci/             vm-boot-test.py: boots the ISO in QEMU and checks the app comes up
 ```
@@ -144,10 +145,10 @@ Run the tests: `python -m pip install pytest pyyaml jinja2 fastapi httpx && pyth
 
 Every pull request runs the **build-image** workflow on GitHub: unit tests, the ISO build, then a
 boot test of the ISO as a USB stick in a virtual machine with legacy BIOS, UEFI, and UEFI with
-Secure Boot. Inside the VM only, `bootpulse-selftest.service` calls the API and prints
-`BOOTPULSE-SELFTEST PASS` on the serial port. Each run keeps the ISO and VM screenshots under
+Secure Boot. Inside the VM only, `pulse-selftest.service` calls the API and prints
+`PULSE-SELFTEST PASS` on the serial port. Each run keeps the ISO and VM screenshots under
 *Artifacts*. To boot-test an ISO yourself on Linux: `sudo apt install qemu-system-x86 ovmf` then
-`python3 ci/vm-boot-test.py dist/bootpulse.iso --firmware uefi`.
+`python3 ci/vm-boot-test.py dist/pulse.iso --firmware uefi`.
 
 Preview the UI on any PC with a pretend laptop: `python dev/demo_server.py`, then open
 http://127.0.0.1:8090. More ways to test without GitHub Actions: [docs/local-testing.md](docs/local-testing.md).

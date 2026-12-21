@@ -1,8 +1,8 @@
 #!/bin/bash
 # Runs the sound system (PipeWire) for the whole unit. Normally PipeWire is started per logged-in
-# user, but BootPulse has no login, so without this there is no sound and no microphone at all.
+# user, but Pulse has no login, so without this there is no sound and no microphone at all.
 # If any part stops, this script ends and systemd starts it all again.
-export XDG_RUNTIME_DIR=/run/bootpulse-xdg
+export XDG_RUNTIME_DIR=/run/pulse-xdg
 mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
 
 dbus-daemon --session --address="unix:path=$XDG_RUNTIME_DIR/bus" --nofork --nopidfile &

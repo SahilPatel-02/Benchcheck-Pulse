@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Boots bootpulse.iso in a QEMU virtual machine and checks that the app comes up.
+"""Boots pulse.iso in a QEMU virtual machine and checks that the app comes up.
 
 The VM looks like a laptop with the stick plugged in:
   * the ISO is attached as a USB stick (the way it is used for real),
   * an empty 4 GB NVMe drive stands in for the laptop's own drive (serial BCTEST01),
   * the firmware is either legacy BIOS (SeaBIOS) or UEFI (OVMF), optionally with Secure Boot.
 
-Inside the image, bootpulse-selftest.service (VM only) calls the backend API and prints
-"BOOTPULSE-SELFTEST PASS" or "... FAIL <reason>" on the serial port, which we read here.
+Inside the image, pulse-selftest.service (VM only) calls the backend API and prints
+"PULSE-SELFTEST PASS" or "... FAIL <reason>" on the serial port, which we read here.
 
-  python3 ci/vm-boot-test.py dist/bootpulse.iso --firmware uefi-secure --out vm-out
+  python3 ci/vm-boot-test.py dist/pulse.iso --firmware uefi-secure --out vm-out
 
 Needs: qemu-system-x86_64, and for UEFI the ovmf package. Uses KVM when /dev/kvm is usable.
 """
@@ -26,7 +26,7 @@ OVMF = {  # (code, vars) as installed by Debian/Ubuntu's "ovmf" package
     # Secure Boot on, with Microsoft's keys enrolled, like a real laptop
     "uefi-secure": ("/usr/share/OVMF/OVMF_CODE_4M.ms.fd", "/usr/share/OVMF/OVMF_VARS_4M.ms.fd"),
 }
-MARK = "BOOTPULSE-SELFTEST"
+MARK = "PULSE-SELFTEST"
 
 
 def monitor(sock_path, command):
@@ -70,7 +70,7 @@ def main():
         "-serial", f"file:{serial_log}",
         "-monitor", f"unix:{mon},server,nowait",
         "-nic", "user,model=e1000",
-        # the BootPulse stick, on a USB 3 controller; snapshot=on keeps the ISO unchanged
+        # the Pulse stick, on a USB 3 controller; snapshot=on keeps the ISO unchanged
         "-audiodev", "none,id=snd0",
         "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0",
         "-device", "qemu-xhci,id=xhci",
@@ -131,14 +131,14 @@ def main():
             for _ in range(75):
                 time.sleep(1)
                 try:
-                    vt = next((ln.strip() for ln in open(serial_log, errors="replace") if ln.startswith("BOOTPULSE-VT ")), "")
+                    vt = next((ln.strip() for ln in open(serial_log, errors="replace") if ln.startswith("PULSE-VT ")), "")
                 except OSError:
                     pass
                 if vt:
                     break
             if vt:
                 monitor(mon, f"screendump {out}/screen-console.png -f png")
-            print(f"[{a.firmware}] {vt or 'BOOTPULSE-VT FAIL no answer'}")
+            print(f"[{a.firmware}] {vt or 'PULSE-VT FAIL no answer'}")
             if "PASS" not in vt:
                 result, line = "FAIL", vt or "Ctrl+Alt+F2 was not tested"
     finally:

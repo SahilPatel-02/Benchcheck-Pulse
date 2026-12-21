@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-PROFILES_DIR = Path(os.environ.get("BOOTPULSE_PROFILES", Path(__file__).resolve().parent.parent / "profiles"))
+PROFILES_DIR = Path(os.environ.get("PULSE_PROFILES", Path(__file__).resolve().parent.parent / "profiles"))
 
 
 def _merge(base, over):

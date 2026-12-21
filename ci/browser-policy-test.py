@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks the kiosk browser's policy with the real Chromium and the real policy file.
 
-The kiosk's Chromium blocks every address except an allow-list (live/config/.../bootpulse.json).
+The kiosk's Chromium blocks every address except an allow-list (live/config/.../pulse.json).
 This script opens two pages in headless Chromium and checks that
   * the dashboard (http://127.0.0.1:8080/) opens, and
   * another local address (http://127.0.0.1:9000/) is blocked, and

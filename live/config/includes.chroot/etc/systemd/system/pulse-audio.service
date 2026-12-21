@@ -1,15 +1,15 @@
 [Unit]
-Description=BootPulse sound system (PipeWire, no login needed)
+Description=Pulse sound system (PipeWire, no login needed)
 After=systemd-udevd.service sound.target
 Wants=systemd-udevd.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/bootpulse-audio
+ExecStart=/usr/local/bin/pulse-audio
 Restart=always
 RestartSec=2
 User=root
-Environment=XDG_RUNTIME_DIR=/run/bootpulse-xdg
+Environment=XDG_RUNTIME_DIR=/run/pulse-xdg
 
 [Install]
 WantedBy=multi-user.target

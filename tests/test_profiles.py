@@ -48,7 +48,7 @@ def test_chromium_policy_allows_the_dashboard_address():
     import json
     from pathlib import Path
     pol = json.loads((Path(__file__).resolve().parent.parent /
-                      "live/config/includes.chroot/etc/chromium/policies/managed/bootpulse.json").read_text())
+                      "live/config/includes.chroot/etc/chromium/policies/managed/pulse.json").read_text())
     assert "http://127.0.0.1:8080" in pol["URLAllowlist"]
     assert not any("/*" in u for u in pol["URLAllowlist"] if u.startswith("http"))
 

@@ -2,24 +2,24 @@
 # Runs inside the image while it is being built.
 set -e
 
-chmod 0755 /usr/local/bin/bootpulse-kiosk /usr/local/bin/bootpulse-selftest /usr/local/bin/bootpulse-audio
-systemctl enable bootpulse.service
-systemctl enable bootpulse-audio.service
-# PipeWire normally starts per user; BootPulse runs it as a system service instead.
+chmod 0755 /usr/local/bin/pulse-kiosk /usr/local/bin/pulse-selftest /usr/local/bin/pulse-audio
+systemctl enable pulse.service
+systemctl enable pulse-audio.service
+# PipeWire normally starts per user; Pulse runs it as a system service instead.
 systemctl --global mask pipewire.socket pipewire-pulse.socket pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null || true
 # The dashboard starts straight from systemd on the first console. No login step.
-systemctl enable bootpulse-kiosk.service
+systemctl enable pulse-kiosk.service
 systemctl mask getty@tty1.service
 # Text consoles for troubleshooting (Ctrl+Alt+F2 / F3, or the Console button): always running.
 systemctl enable getty@tty2.service getty@tty3.service
 cat > /etc/issue <<'ISSUE'
-BootPulse technician console  (\l)
+Pulse technician console  (\l)
 Log in as  tech  with password  live  (sudo works).
 To go back to the dashboard: press Ctrl+Alt+F1, or type  sudo chvt 1
 
 ISSUE
 # Only runs inside a virtual machine (automated boot check), never on a real unit.
-systemctl enable bootpulse-selftest.service
+systemctl enable pulse-selftest.service
 systemctl enable bluetooth.service || true
 systemctl enable ModemManager.service || true
 
@@ -28,5 +28,5 @@ systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
 
 # Keep the image small.
 rm -rf /usr/share/doc/* /usr/share/man/* /var/cache/apt/archives/*.deb
-find /opt/bootpulse -name '__pycache__' -prune -exec rm -rf {} +
-python3 -m compileall -q /opt/bootpulse/backend || true
+find /opt/pulse -name '__pycache__' -prune -exec rm -rf {} +
+python3 -m compileall -q /opt/pulse/backend || true

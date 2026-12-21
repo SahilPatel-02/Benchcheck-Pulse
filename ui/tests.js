@@ -141,7 +141,7 @@ TESTS.storage = () => {
   }
   liveModal('Storage', () => [
     h('p', { class: 'muted' }, 'All drive tests only READ the drive. Nothing on it is changed. ' +
-      'Self-test: the drive checks itself (about 2 minutes). Quick scan: BootPulse reads 512 spots across the whole drive (1-3 minutes). ' +
+      'Self-test: the drive checks itself (about 2 minutes). Quick scan: Pulse reads 512 spots across the whole drive (1-3 minutes). ' +
       'Full scan: reads every sector (SSD about 5-20 minutes, hard disk 1-3 hours).'),
     ...ds.map((d) => {
       const k = DISK_KEYS(d.device);

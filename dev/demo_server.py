@@ -1,4 +1,4 @@
-"""Preview the BootPulse screens on any computer, with made-up laptop data.
+"""Preview the Pulse screens on any computer, with made-up laptop data.
 
     python dev/demo_server.py          then open http://127.0.0.1:8090 in a browser
 

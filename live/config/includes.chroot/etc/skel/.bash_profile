@@ -1,3 +1,3 @@
-# The dashboard is started by bootpulse-kiosk.service, not from here.
+# The dashboard is started by pulse-kiosk.service, not from here.
 # Other consoles (Ctrl+Alt+F2) give a normal shell for troubleshooting.
 [ -f ~/.bashrc ] && . ~/.bashrc

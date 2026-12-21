@@ -1,7 +1,7 @@
 """Speaker and microphone tests that run in the backend, not in the browser.
 
-The browser's audio needs a login session that BootPulse does not have, so sound is played and
-recorded here, through the system's PipeWire (started by bootpulse-audio.service). The same
+The browser's audio needs a login session that Pulse does not have, so sound is played and
+recorded here, through the system's PipeWire (started by pulse-audio.service). The same
 tools work for the laptop's own speakers, headphones in the jack, and any USB headset.
 
   list_devices()  what outputs and inputs exist, with volume and mute state
@@ -27,7 +27,7 @@ from ..util import run
 
 RATE = 48000
 REC_RATE = 16000
-REC_FILE = os.path.join(tempfile.gettempdir(), "bootpulse-mic.wav")
+REC_FILE = os.path.join(tempfile.gettempdir(), "pulse-mic.wav")
 
 PLAYBACK_CONTROLS = ("master", "speaker", "headphone", "pcm", "front", "line out", "bass speaker", "digital", "speaker front", "lineout")
 CAPTURE_CONTROLS = ("capture", "mic", "internal mic", "front mic", "rear mic", "headset mic", "digital", "dmic", "line")
@@ -171,7 +171,7 @@ def tone(job: jobs.Job, target: str = "both", sink: str = ""):
     channel = target if target in ("left", "right", "both") else "both"
     steps = prepare(sink=sink)
     job.update(message=f"Playing on the {channel} speaker{'s' if channel == 'both' else ''}…")
-    path = make_tone(os.path.join(tempfile.gettempdir(), f"bootpulse-tone-{channel}.wav"), channel)
+    path = make_tone(os.path.join(tempfile.gettempdir(), f"pulse-tone-{channel}.wav"), channel)
     _play(job, path, sink)
     return {"verdict": "good", "played": channel, "prepared": steps}
 

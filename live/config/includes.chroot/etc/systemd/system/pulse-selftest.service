@@ -1,13 +1,13 @@
 [Unit]
-Description=BootPulse boot self-test (virtual machines only)
+Description=Pulse boot self-test (virtual machines only)
 # Real units never run this: it is only for the automated VM boot check.
 ConditionVirtualization=vm
-After=bootpulse.service
-Wants=bootpulse.service
+After=pulse.service
+Wants=pulse.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/bootpulse-selftest
+ExecStart=/usr/local/bin/pulse-selftest
 StandardOutput=journal+console
 
 [Install]

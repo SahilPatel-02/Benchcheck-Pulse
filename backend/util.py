@@ -1,13 +1,13 @@
 """Small helpers shared by the probes.
 
-BOOTPULSE_ROOT lets tests point every sysfs/procfs read at a fixture tree
+PULSE_ROOT lets tests point every sysfs/procfs read at a fixture tree
 instead of the real "/".
 """
 import os
 import shutil
 import subprocess
 
-SYS_ROOT = os.environ.get("BOOTPULSE_ROOT", "/")
+SYS_ROOT = os.environ.get("PULSE_ROOT", "/")
 
 
 def p(path: str) -> str:

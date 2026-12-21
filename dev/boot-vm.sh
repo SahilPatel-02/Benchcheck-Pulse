@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Boot a BootPulse image in a window to look around (Linux / WSL2 with a display).
-#   dev/boot-vm.sh dist/bootpulse.iso [uefi]
+# Boot a Pulse image in a window to look around (Linux / WSL2 with a display).
+#   dev/boot-vm.sh dist/pulse.iso [uefi]
 set -euo pipefail
-ISO="${1:-dist/bootpulse.iso}"
+ISO="${1:-dist/pulse.iso}"
 args=(-m 4096 -smp 2 -machine q35 -vga std -device intel-hda -device hda-duplex
       -drive "file=$ISO,format=raw,media=disk,if=none,id=stick" -device qemu-xhci -device usb-storage,drive=stick,bootindex=0)
 [ -w /dev/kvm ] && args+=(-accel kvm -cpu host)

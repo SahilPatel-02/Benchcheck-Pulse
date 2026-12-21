@@ -51,7 +51,7 @@ function parsePartCode(text) {
     out.sn = ai['21'] || ''; out.pn = ai['240'] || ai['01'] || '';
     out.how = 'GS1'; return out;
   }
-  // 3b. BootPulse's own labels: "P/N:CF-54J0527VM-S/N:8KTTA82662". The part number may itself contain
+  // 3b. Pulse's own labels: "P/N:CF-54J0527VM-S/N:8KTTA82662". The part number may itself contain
   //     dashes, so the text is cut at each "P/N:" / "S/N:" tag (a colon or = must follow the tag).
   const tag = /(^|[\s\-_|;,])(p\/n|s\/n|pn|sn|part number|part no|serial number|serial no|serial)\s*[:=]\s*/gi;
   const marks = []; let m;
