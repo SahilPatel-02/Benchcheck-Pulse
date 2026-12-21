@@ -71,6 +71,8 @@ def main():
         "-monitor", f"unix:{mon},server,nowait",
         "-nic", "user,model=e1000",
         # the BootPulse stick, on a USB 3 controller; snapshot=on keeps the ISO unchanged
+        "-audiodev", "none,id=snd0",
+        "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0",
         "-device", "qemu-xhci,id=xhci",
         "-drive", f"if=none,id=stick,format=raw,snapshot=on,file={os.path.abspath(a.iso)}",
         "-device", "usb-storage,bus=xhci.0,drive=stick,bootindex=0",

@@ -439,41 +439,95 @@ TESTS.camera = async () => {
 
 // ---------------- Audio ----------------
 TESTS.audio = () => {
-  const ac = new AudioContext();
-  const tone = (pan, secs = 1.2) => {
-    const o = ac.createOscillator(), g = ac.createGain(), p = ac.createStereoPanner();
-    o.frequency.setValueAtTime(330, ac.currentTime); o.frequency.exponentialRampToValueAtTime(1200, ac.currentTime + secs);
-    p.pan.value = pan; g.gain.value = 0.35;
-    o.connect(g).connect(p).connect(ac.destination); o.start(); o.stop(ac.currentTime + secs);
+  // The sound is played and recorded by the backend (see backend/probes/audio.py), so it
+  // works the same on every unit and does not depend on the browser's audio support.
+  let alive = true, dev = null, spoke = false, micResult = null, current = null;
+  const status = h('div', { class: 'statusline' }, 'Looking for sound devices…');
+  const meterBar = h('i');
+  const meter = h('div', { class: 'meter' }, meterBar);
+  const micText = h('div', { class: 'statusline muted' }, 'Press Record, then talk or tap near the microphone.');
+  const spkName = h('div', { class: 'devname' }, '…'), micName = h('div', { class: 'devname' }, '…');
+  const vol = h('input', { type: 'range', min: 0, max: 100, value: 85, 'aria-label': 'Volume' });
+  const volText = h('span', { class: 'muted' }, '85%');
+  const noDev = h('div', { class: 'card warnbox', hidden: true });
+  const spkBtns = [], micBtns = [];
+
+  const run = async (kind, params, onTick) => {
+    const j0 = await api(`/api/jobs/${kind}`, { method: 'POST', body: params });
+    current = j0;
+    let j = j0;
+    while (alive && j.status === 'running') {
+      await new Promise((r) => setTimeout(r, 150));
+      try { j = await api(`/api/jobs/${j0.id}`); } catch (_) { break; }
+      if (onTick) onTick(j);
+    }
+    current = null;
+    return j;
   };
-  const meter = h('div', { class: 'meter' }, h('div'));
-  const status = h('p', { class: 'muted' }, 'Speak or tap near the microphone: the bar should move.');
-  const player = h('audio', { controls: true });
-  let micStream = null, raf = 0;
-  (async () => {
-    try {
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-      const an = ac.createAnalyser(); an.fftSize = 512; ac.createMediaStreamSource(micStream).connect(an);
-      const buf = new Uint8Array(an.fftSize);
-      const loop = () => { an.getByteTimeDomainData(buf); let peak = 0; for (const v of buf) peak = Math.max(peak, Math.abs(v - 128)); meter.firstChild.style.width = Math.min(100, peak / 128 * 140) + '%'; raf = requestAnimationFrame(loop); };
-      loop();
-    } catch (e) { status.textContent = 'No microphone available: ' + e.message; }
-  })();
-  const record = () => {
-    if (!micStream) return;
-    const rec = new MediaRecorder(micStream), chunks = [];
-    rec.ondataavailable = (e) => chunks.push(e.data);
-    rec.onstop = () => { player.src = URL.createObjectURL(new Blob(chunks)); player.play(); status.textContent = 'Playing back the recording…'; };
-    rec.start(); status.textContent = 'Recording for 4 seconds…';
-    setTimeout(() => rec.stop(), 4000);
+  const busy = (on) => [...spkBtns, ...micBtns].forEach((b) => { b.disabled = on; });
+
+  const play = async (channel, label) => {
+    busy(true); status.className = 'statusline'; status.textContent = `Playing on the ${label}…`;
+    const j = await run('tone', { target: channel });
+    busy(false);
+    if (j.status === 'error' || j.result?.error) { status.className = 'statusline bad'; status.textContent = 'Could not play: ' + (j.message || j.result?.error); return; }
+    spoke = true;
+    status.className = 'statusline good'; status.textContent = `Played on the ${label}. Did you hear it?`;
   };
-  const body = h('div', {},
-    h('div', { class: 'section' }, h('h4', {}, 'Speakers'), h('p', { class: 'muted' }, 'Each button plays a rising tone. Check that the sound comes from the correct side and listen for crackle or distortion at high volume (volume keys).'),
-      h('div', { class: 'chips' }, h('button', { onclick: () => tone(-1) }, '◀ Left'), h('button', { onclick: () => tone(1) }, 'Right ▶'), h('button', { onclick: () => tone(0, 2) }, 'Both'))),
-    h('div', { class: 'section' }, h('h4', {}, 'Microphone'), meter, status, h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: record }, 'Record 4 s and play back')), player),
-    h('p', { class: 'small muted' }, 'Headphone jack: plug headphones in and repeat the speaker test.'));
-  const ref = openModal({ title: 'Audio test', body, onClose: () => { cancelAnimationFrame(raf); if (micStream) micStream.getTracks().forEach((t) => t.stop()); ac.close(); } });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('audio', null, ref)));
+  const record = async () => {
+    busy(true); meterBar.style.width = '0%'; micResult = null;
+    micText.className = 'statusline'; micText.textContent = 'Recording for 4 seconds… talk or tap near the microphone.';
+    const j = await run('mic', { seconds: 4 }, (t) => { meterBar.style.width = Math.max(0, Math.min(100, (Number(t.level_db) + 60) / 60 * 100)) + '%'; });
+    const r = j.result || {};
+    if (j.status !== 'done' || r.error) { busy(false); micText.className = 'statusline bad'; micText.textContent = 'Recording failed: ' + (r.error || j.message); return; }
+    micResult = r;
+    micText.className = 'statusline ' + { good: 'good', warn: 'warnc', bad: 'bad' }[r.verdict];
+    micText.textContent = r.text + ' Playing it back…';
+    await run('playback', {});
+    busy(false);
+    micText.textContent = r.text;
+  };
+  const stepBtn = (label, fn, cls = '') => { const b = h('button', { class: cls, onclick: fn }, label); return b; };
+  spkBtns.push(stepBtn('◀  Left', () => play('left', 'left speaker')), stepBtn('Both', () => play('both', 'speakers'), 'primary'), stepBtn('Right  ▶', () => play('right', 'right speaker')));
+  micBtns.push(stepBtn('● Record 4 s and play back', record, 'primary'));
+
+  vol.addEventListener('input', () => { volText.textContent = vol.value + '%'; });
+  vol.addEventListener('change', () => api('/api/audio/volume', { method: 'POST', body: { percent: Number(vol.value), sink: dev?.default_sink || '' } }).catch(() => {}));
+
+  const refresh = async () => {
+    try { dev = await api('/api/audio'); } catch (_) { return; }
+    if (!alive) return;
+    const sink = dev.sinks.find((d) => d.name === dev.default_sink) || dev.sinks[0];
+    const src = dev.sources.find((d) => d.name === dev.default_source) || dev.sources[0];
+    spkName.textContent = sink ? sink.description : 'No speaker found';
+    micName.textContent = src ? src.description : 'No microphone found';
+    if (sink && sink.volume_pct != null && document.activeElement !== vol) { vol.value = sink.volume_pct; volText.textContent = sink.volume_pct + '%'; }
+    spkBtns.forEach((b) => { if (!current) b.disabled = !sink; });
+    micBtns.forEach((b) => { if (!current) b.disabled = !src; });
+    if (!sink && !src) {
+      noDev.hidden = false;
+      noDev.replaceChildren(h('b', {}, 'No sound device found.'),
+        h('p', { class: 'muted' }, dev.server ? 'The unit has no sound chip that Linux can see. If it should have one, this is a fault (or the sound chip is disabled in the BIOS).' : 'The sound system did not start.'),
+        dev.cards ? h('pre', { class: 'out' }, dev.cards) : null);
+      status.textContent = '';
+    } else {
+      noDev.hidden = true;
+      if (!spoke && !current) status.textContent = 'Press a button and listen. Use the slider if it is too quiet.';
+    }
+  };
+  refresh();
+  const timer = setInterval(() => { if (!current) refresh(); }, 3000);
+
+  const body = h('div', { class: 'audio' },
+    noDev,
+    h('div', { class: 'card' }, h('div', { class: 'cardhead' }, h('h4', {}, 'Speakers'), spkName),
+      h('div', { class: 'chips' }, spkBtns),
+      h('div', { class: 'voliline' }, h('span', { class: 'muted' }, 'Volume'), vol, volText), status),
+    h('div', { class: 'card' }, h('div', { class: 'cardhead' }, h('h4', {}, 'Microphone'), micName),
+      meter, micText, h('div', { class: 'chips' }, micBtns)),
+    h('p', { class: 'small muted' }, 'Headphone jack: plug headphones in and play the tones again. Listen for crackle or buzzing, and check that left and right are on the correct sides.'));
+  const ref = openModal({ title: 'Sound test', body, onClose: () => { alive = false; clearInterval(timer); if (current) api(`/api/jobs/${current.id}/cancel`, { method: 'POST' }).catch(() => {}); } });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('audio', () => `Speakers ${spoke ? 'played' : 'not played'}${micResult ? '; microphone: ' + micResult.verdict : ''}`, ref)));
 };
 
 // ---------------- Ports ----------------
