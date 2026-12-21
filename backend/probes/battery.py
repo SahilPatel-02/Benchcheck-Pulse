@@ -9,6 +9,13 @@ GOOD_PCT = 80
 WARN_PCT = 60
 
 
+def _cycles(n, health):
+    """Many batteries do not report a cycle count and Linux shows 0. A worn battery cannot have 0 cycles."""
+    if n == 0 and (health is None or health < 97):
+        return None
+    return n
+
+
 def _pack(name):
     base = f"/sys/class/power_supply/{name}"
     if read(f"{base}/energy_full_design") is not None:
@@ -42,7 +49,7 @@ def _pack(name):
         "design": conv(design),
         "full": conv(full),
         "now": conv(now),
-        "cycles": read_int(f"{base}/cycle_count"),
+        "cycles": _cycles(read_int(f"{base}/cycle_count"), health),
         "manufacturer": read(f"{base}/manufacturer", ""),
         "model": read(f"{base}/model_name", ""),
         "serial": read(f"{base}/serial_number", ""),

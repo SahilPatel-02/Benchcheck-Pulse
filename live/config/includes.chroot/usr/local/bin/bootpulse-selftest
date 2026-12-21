@@ -74,4 +74,23 @@ if [ $ok -lt 5 ]; then
   journalctl -u bootpulse-kiosk -n 25 --no-pager > "$OUT" 2>&1
 fi
 
+# The troubleshooting text console: the dashboard's Console button must reach tty2 (with a login
+# prompt running there) and the dashboard must still be there after switching back.
+curl -sf -X POST "$API/api/console" >/dev/null || fail="$fail console(button failed)"
+sleep 2
+[ "$(fgconsole 2>/dev/null)" = "2" ] || fail="$fail console(did not switch to tty2)"
+systemctl is-active --quiet getty@tty2 || fail="$fail console(no login prompt on tty2)"
+chvt 1; sleep 2
+systemctl is-active --quiet bootpulse-kiosk && pgrep -x chromium >/dev/null || fail="$fail console(dashboard gone after switching back)"
+
 if [ -z "$fail" ]; then say "PASS"; else say "FAIL$fail"; exit 1; fi
+
+# Phase 2: the host now presses Ctrl+Alt+F2 on the (virtual) keyboard. Wait for the console switch.
+i=0
+until [ "$(fgconsole 2>/dev/null)" = "2" ]; do
+  i=$((i + 1))
+  [ $i -ge 60 ] && { echo "BOOTPULSE-VT FAIL Ctrl+Alt+F2 did not open the text console" > "$OUT"; exit 1; }
+  sleep 1
+done
+echo "BOOTPULSE-VT PASS" > "$OUT"
+chvt 1

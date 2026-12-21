@@ -188,6 +188,15 @@ async def save_labels(body: dict = Body(...)):
     return await asyncio.to_thread(labels.save_sheet, unit, parts)
 
 
+@app.post("/api/console")
+def technician_console():
+    """Switch to the text console (tty2) for troubleshooting. Back: Ctrl+Alt+F1, or type  sudo chvt 1"""
+    rc = subprocess.run(["chvt", "2"], capture_output=True).returncode
+    if rc != 0:
+        raise HTTPException(500, "could not switch to the text console")
+    return {"ok": True}
+
+
 @app.post("/api/power/{action}")
 def power(action: str):
     if action not in ("poweroff", "reboot"):

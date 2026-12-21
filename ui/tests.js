@@ -10,7 +10,7 @@ TESTS.system = () => {
     ['SKU', d.product_sku], ['Family', d.product_family], ['Board', `${d.board_vendor} ${d.board_name} ${d.board_version}`],
     ['BIOS', `${d.bios_vendor} ${d.bios_version} (${d.bios_date})`], ['Chassis', d.chassis_name],
     ['CPU', `${s.cpu.model} · ${s.cpu.threads} threads`],
-    ['Memory', h('div', {}, `${s.memory.total_gb} GB total`, ...s.memory.modules.map((m) => h('div', { class: 'small muted' }, `${m.slot}: ${m.size} ${m.type} ${m.speed} ${m.manufacturer} ${m.part}`)))],
+    ['Memory', h('div', {}, `${s.memory.installed_gb || s.memory.total_gb} GB installed (${s.memory.total_gb} GB usable)`, ...s.memory.modules.map((m) => h('div', { class: 'small muted' }, `${m.slot}: ${m.size} ${m.type} ${m.speed} ${m.manufacturer} ${m.part}`)))],
     ['Graphics', s.gpu.join(', ')], ['Displays', s.displays.map((x) => `${x.connector} ${x.resolution}`).join(', ')],
   ]);
   const ref = openModal({ title: 'System', body: h('div', {}, info) });
@@ -132,7 +132,13 @@ JOB_DONE.selftest = JOB_DONE.scan = () => { const s = storageSummary(); setResul
 
 TESTS.storage = () => {
   const ds = S.storage?.drives || [];
-  if (!ds.length) return openModal({ title: 'Storage', body: h('p', {}, 'No internal drive detected. Many refurb units arrive without one.') });
+  if (!ds.length) {
+    const st = S.storage || {};
+    return openModal({ title: 'Storage', body: h('div', {},
+      h('div', { class: 'card warnbox' }, h('b', {}, 'No internal drive was found.'), h('p', {}, st.hint || 'Many refurbished units arrive without a drive.')),
+      st.controllers?.length ? h('div', { class: 'section' }, h('h4', {}, 'Storage controllers the unit reports'), h('pre', { class: 'out' }, st.controllers.join('\n'))) : null,
+      h('p', { class: 'muted small' }, 'If the BIOS showed a hard drive or SMART warning at start-up, the drive is probably failing. Fit a known-good drive to be sure it is not the connector.')) });
+  }
   liveModal('Storage', () => [
     h('p', { class: 'muted' }, 'All drive tests only READ the drive. Nothing on it is changed. ' +
       'Self-test: the drive checks itself (about 2 minutes). Quick scan: BootPulse reads 512 spots across the whole drive (1-3 minutes). ' +
@@ -141,7 +147,9 @@ TESTS.storage = () => {
       const k = DISK_KEYS(d.device);
       const busy = [k.selftest, k.scan].some((x) => S.jobs[x]?.status === 'running');
       return h('div', { class: 'section' }, h('h4', {}, `/dev/${d.device}`), kv([
-        ['Verdict', h('b', { class: vClass(d.verdict) }, d.verdict.toUpperCase())],
+        ['Verdict', h('b', { class: vClass(d.verdict) }, ({ good: 'HEALTHY', warn: 'CHECK', bad: 'FAILING', unknown: 'UNKNOWN' })[d.verdict])],
+        d.reasons?.length && ['Why', h('ul', { class: 'guide' }, d.reasons.map((r) => h('li', {}, r)))],
+        d.kernel_errors?.length && ['Kernel log', h('pre', { class: 'out' }, d.kernel_errors.join('\n'))],
         ['Model', d.model], ['Serial', d.serial], ['Size', d.size], ['Interface', d.transport], ['Firmware', d.firmware],
         ['SMART overall', d.smart_passed === true ? 'PASSED' : d.smart_passed === false ? 'FAILED' : 'n/a'],
         ['Power-on hours', d.power_on_hours], ['Power cycles', d.power_cycles], ['Temperature', d.temperature_c != null ? `${d.temperature_c} °C` : null],
@@ -177,7 +185,7 @@ TESTS.memory = () => {
     h('p', { class: 'muted' }, 'Writes patterns into free RAM and reads them back. Any difference means a faulty memory stick or slot. ' +
       'Linux needs some RAM itself, so about 90% of the free RAM is tested, using every CPU core. ' +
       'Quick: 1 GB, 1-5 minutes. Full: all free RAM, about 1-5 minutes per GB.'),
-    h('p', {}, `Installed: ${S.summary.system.memory.total_gb} GB`),
+    h('p', {}, `Installed: ${S.summary.system.memory.installed_gb || S.summary.system.memory.total_gb} GB`),
     h('div', { class: 'row-btns' },
       h('button', { disabled: busy(), onclick: () => startJob('memory', 'memory', { mode: 'quick' }) }, 'Quick test'),
       h('button', { disabled: busy(), onclick: () => startJob('memory', 'memory', { mode: 'full' }) }, 'Full test')),

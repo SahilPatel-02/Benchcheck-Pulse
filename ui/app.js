@@ -42,6 +42,7 @@ const ICONS = {                                      // simple 24x24 line icons
   parts: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z"/>',
 };
 const icon = (key) => h('span', { class: 'ico', html: `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[key] || ''}</svg>` });
+const memoryLabel = (m) => `${m.installed_gb || m.total_gb} GB`;      // what is fitted, not what Linux can use
 const shortCpu = (m) => String(m || '').replace(/\((R|TM|tm|r)\)/g, '').replace(/\s*(CPU|Processor)\b/gi, '').replace(/\s*@.*$/, '').replace(/\s+/g, ' ').trim();
 // which detected input kind makes a tile "present"
 const TILE_DEVICE = { keyboard: 'keyboard', trackpad: 'touchpad', touch: 'touchscreen' };
@@ -144,21 +145,21 @@ function autoState(key) {
       const worst = packs.reduce((a, p) => (order[p.verdict] > order[a] ? p.verdict : a), 'good');
       let status = { good: 'pass', warn: 'warn', bad: 'fail', unknown: 'warn' }[worst];
       if (packs.length < min) status = 'fail';
-      const lines = packs.map((p) => `${p.health_pct ?? '?'}% health · ${p.cycles ?? '?'} cycles · ${p.charge_pct ?? '?'}%`);
+      const lines = packs.map((p) => `${p.health_pct ?? '?'}% health · ${p.cycles != null ? p.cycles + ' cycles' : 'cycles not reported'} · ${p.charge_pct ?? '?'}% charged`);
       return { status, lines: lines.join('\n') };
     }
     case 'storage': {
       if (!S.storage) return { status: 'untested', lines: 'Reading drives…' };
       const ds = S.storage.drives;
-      if (!ds.length) return { status: 'warn', lines: 'No internal drive found' };
+      if (!ds.length) return { status: 'warn', lines: 'No drive found. Tap to see why' };
       const order = { bad: 3, warn: 2, unknown: 1, good: 0 };
       const worst = ds.reduce((a, d) => (order[d.verdict] > order[a] ? d.verdict : a), 'good');
       const busy = Object.entries(S.jobs).filter(([k, j]) => k.includes(':') && j.status === 'running')
         .map(([k, j]) => `\n${k.split(':')[0] === 'scan' ? 'Scanning' : 'Testing'} ${j.target}: ${j.progress}%`).join('');
       return { status: { good: 'pass', warn: 'warn', bad: 'fail', unknown: 'warn' }[worst],
-        lines: ds.map((d) => `${/\d\s?(GB|TB)/i.test(d.model || '') ? '' : (d.size || '') + ' '}${d.model || d.device} · ${({ good: 'Healthy', warn: 'Check', bad: 'Failing', unknown: 'Unknown' })[d.verdict]}`.trim()).join('\n') + busy };
+        lines: ds.map((d) => `${/\d\s?(GB|TB)/i.test(d.model || '') ? '' : (d.size || '') + ' '}${d.model || d.device} · ${({ good: 'Healthy', warn: 'Check', bad: 'FAILING', unknown: 'Health unknown' })[d.verdict]}`.trim() + (d.verdict !== 'good' && (d.reasons?.[0] || d.error) ? `\n${d.reasons?.[0] || d.error}` : '')).join('\n') + busy };
     }
-    case 'memory': return jobState('memory', `${sm.system.memory.total_gb} GB installed`);
+    case 'memory': return jobState('memory', `${memoryLabel(sm.system.memory)} installed`);
     case 'cpu': return jobState('cpu', `${shortCpu(sm.system.cpu.model)}`);
     case 'kbdlight': return { status: 'untested', lines: sm.leds.keyboard.length ? 'Backlight levels' : 'Test with the Fn key' };
     case 'screen': return { status: 'untested', lines: (sm.system.displays || []).map((d) => d.resolution).filter(Boolean).join(' · ') || 'Colours, burn-in, defects' };
@@ -199,7 +200,7 @@ function renderHero() {
   const health = packs.length ? packs.map((p) => (p.health_pct != null ? p.health_pct + '%' : '?')).join(' + ') + ' health' : 'None found';
   const specs = [
     ['Processor', shortCpu(sm.system.cpu.model)],
-    ['Memory', `${sm.system.memory.total_gb} GB`],
+    ['Memory', memoryLabel(sm.system.memory)],
     ['Storage', S.storage ? (drives.length ? drives.map((x) => x.size).filter(Boolean).join(' + ') || `${drives.length} drive(s)` : 'None found') : 'Reading…'],
     ['Display', (sm.system.displays || []).map((x) => x.resolution).filter(Boolean).join(' · ') || '—'],
     ['Battery', health],
@@ -281,6 +282,7 @@ $('#btn-rescan').onclick = async () => {
   S.summary.battery = await api('/api/battery');
   renderTiles();
 };
+$('#btn-console').onclick = () => api('/api/console', { method: 'POST' }).catch(() => {});
 $('#btn-grade').onclick = () => TESTS.grade();
 $('#btn-off').onclick = () => { if (confirm('Shut down this unit?')) api('/api/power/poweroff', { method: 'POST' }); };
 $('#btn-reboot').onclick = () => { if (confirm('Reboot this unit?')) api('/api/power/reboot', { method: 'POST' }); };

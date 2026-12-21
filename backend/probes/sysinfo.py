@@ -53,13 +53,25 @@ def parse_dmidecode_memory(text: str):
     return modules
 
 
+def module_gb(size: str) -> float:
+    """'8 GB' / '8192 MB' / '16 GB' from dmidecode -> gigabytes."""
+    m = re.match(r"\s*(\d+)\s*(GB|MB|TB)", size or "", re.I)
+    if not m:
+        return 0.0
+    n, unit = int(m.group(1)), m.group(2).upper()
+    return n * {"MB": 1 / 1024, "GB": 1, "TB": 1024}[unit]
+
+
 def memory():
     total_kb = 0
     for line in (read("/proc/meminfo", "") or "").splitlines():
         if line.startswith("MemTotal:"):
             total_kb = int(re.findall(r"\d+", line)[0])
     _, out, _ = run(["dmidecode", "-t", "17"])
-    return {"total_gb": round(total_kb / 1024 / 1024, 1), "modules": parse_dmidecode_memory(out or "")}
+    modules = parse_dmidecode_memory(out or "")
+    installed = round(sum(module_gb(m["size"]) for m in modules))
+    # total_gb is what Linux can use; installed_gb is what is fitted (the graphics chip reserves some)
+    return {"total_gb": round(total_kb / 1024 / 1024, 1), "installed_gb": installed or None, "modules": modules}
 
 
 def gpu():

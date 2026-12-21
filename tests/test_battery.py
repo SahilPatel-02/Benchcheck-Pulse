@@ -42,3 +42,9 @@ def test_warn_band_and_missing_data(sysroot):
 def test_no_battery(sysroot):
     sysroot({f"{PS}/AC/type": "Mains", f"{PS}/AC/online": "0"})
     assert battery.collect() == {"packs": [], "ac_online": False}
+
+
+def test_zero_cycles_on_a_worn_battery_means_not_reported():
+    from backend.probes.battery import _cycles
+    assert _cycles(0, 70.0) is None and _cycles(0, None) is None
+    assert _cycles(0, 100.0) == 0 and _cycles(214, 92.0) == 214

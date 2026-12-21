@@ -86,7 +86,7 @@ TEMPLATE = """<!DOCTYPE html>
 <tr><th>BIOS</th><td>{{ dmi.bios_vendor }} {{ dmi.bios_version }} ({{ dmi.bios_date }})</td></tr>
 <tr><th>Chassis</th><td>{{ dmi.chassis_name }}</td></tr>
 <tr><th>CPU</th><td>{{ system.cpu.model }} ({{ system.cpu.threads }} threads)</td></tr>
-<tr><th>Memory</th><td>{{ system.memory.total_gb }} GB{% for m in system.memory.modules %}<br>{{ m.slot }}: {{ m.size }} {{ m.type }} {{ m.speed }} {{ m.part }}{% endfor %}</td></tr>
+<tr><th>Memory</th><td>{{ system.memory.installed_gb or system.memory.total_gb }} GB{% for m in system.memory.modules %}<br>{{ m.slot }}: {{ m.size }} {{ m.type }} {{ m.speed }} {{ m.part }}{% endfor %}</td></tr>
 <tr><th>Graphics</th><td>{{ system.gpu|join("<br>"|safe) }}</td></tr>
 <tr><th>Display</th><td>{% for d in system.displays %}{{ d.connector }} {{ d.resolution }} {% endfor %}</td></tr>
 </table>

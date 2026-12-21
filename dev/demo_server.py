@@ -21,7 +21,7 @@ DEMO_SYSTEM = {
             "board_version": "A00", "board_serial": "/8KTTA82/CNCMK0009400A4/", "bios_vendor": "Dell Inc.", "bios_version": "1.9.1",
             "bios_date": "03/09/2021", "chassis_type": "10", "chassis_serial": "8KTTA82", "chassis_name": "Notebook"},
     "cpu": {"model": "Intel(R) Core(TM) i7-10850H CPU @ 2.70GHz", "threads": 12},
-    "memory": {"total_gb": 15.2, "modules": [
+    "memory": {"total_gb": 15.2, "installed_gb": 16, "modules": [
         {"slot": "DIMM A", "size": "8 GB", "type": "DDR4", "speed": "3200 MT/s", "manufacturer": "SK Hynix", "part": "HMA81GS6DJR8N-XN", "serial": "4A2B9C10"},
         {"slot": "DIMM B", "size": "8 GB", "type": "DDR4", "speed": "3200 MT/s", "manufacturer": "SK Hynix", "part": "HMA81GS6DJR8N-XN", "serial": "4A2B9C77"}]},
     "gpu": ["Intel UHD Graphics"], "displays": [{"connector": "eDP-1", "resolution": "1920x1080"}],

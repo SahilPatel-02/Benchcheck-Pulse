@@ -10,6 +10,14 @@ systemctl --global mask pipewire.socket pipewire-pulse.socket pipewire.service p
 # The dashboard starts straight from systemd on the first console. No login step.
 systemctl enable bootpulse-kiosk.service
 systemctl mask getty@tty1.service
+# Text consoles for troubleshooting (Ctrl+Alt+F2 / F3, or the Console button): always running.
+systemctl enable getty@tty2.service getty@tty3.service
+cat > /etc/issue <<'ISSUE'
+BootPulse technician console  (\l)
+Log in as  tech  with password  live  (sudo works).
+To go back to the dashboard: press Ctrl+Alt+F1, or type  sudo chvt 1
+
+ISSUE
 # Only runs inside a virtual machine (automated boot check), never on a real unit.
 systemctl enable bootpulse-selftest.service
 systemctl enable bluetooth.service || true

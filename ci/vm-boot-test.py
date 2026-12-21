@@ -124,6 +124,23 @@ def main():
         time.sleep(5)  # give the dashboard a moment to draw, then take a final screenshot
         monitor(mon, f"screendump {out}/screen-final.png -f png")
         time.sleep(1)
+        if result == "PASS":
+            # The keyboard shortcut for the troubleshooting console: press it and see the console open.
+            monitor(mon, "sendkey ctrl-alt-f2")
+            vt = ""
+            for _ in range(75):
+                time.sleep(1)
+                try:
+                    vt = next((ln.strip() for ln in open(serial_log, errors="replace") if ln.startswith("BOOTPULSE-VT ")), "")
+                except OSError:
+                    pass
+                if vt:
+                    break
+            if vt:
+                monitor(mon, f"screendump {out}/screen-console.png -f png")
+            print(f"[{a.firmware}] {vt or 'BOOTPULSE-VT FAIL no answer'}")
+            if "PASS" not in vt:
+                result, line = "FAIL", vt or "Ctrl+Alt+F2 was not tested"
     finally:
         monitor(mon, "quit")
         try:
