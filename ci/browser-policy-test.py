@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Checks the kiosk browser's policy with the real Chromium and the real policy file.
 
-The kiosk's Chromium blocks every address except an allow-list (live/config/.../benchcheck.json).
+The kiosk's Chromium blocks every address except an allow-list (live/config/.../pulse.json).
 This script opens two pages in headless Chromium and checks that
   * the dashboard (http://127.0.0.1:8080/) opens, and
-  * another local address (http://127.0.0.1:9000/) is blocked.
+  * another local address (http://127.0.0.1:9000/) is blocked, and
+  * a new tab (what Ctrl+T opens) shows the dashboard, not a "blocked" error.
 Run inside Debian, with the policy copied to /etc/chromium/policies/managed/ and the
 backend running on port 8080 and a web server on port 9000 whose page says "other site" (see .github/workflows/build.yml).
 """
@@ -69,6 +70,12 @@ def main():
         print("other page:", other[:200].replace("\n", " "))
         if "other site" in other:
             print("FAIL: an address outside the allow-list opened (is the policy being read at all?)")
+            ok = False
+        # A stray Ctrl+T opens a new tab. It must show the dashboard, not a "page is blocked" error.
+        newtab = cdp_page_html("chrome://newtab/")
+        print("new tab page:", newtab[:200].replace("\n", " "))
+        if 'id="tiles"' not in newtab:
+            print("FAIL: a new tab did not show the dashboard (it would show 'This page is blocked')")
             ok = False
         print("PASS" if ok else "FAILED")
         return 0 if ok else 1

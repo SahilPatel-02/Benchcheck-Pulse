@@ -67,7 +67,7 @@ def test_battery_endpoint(fake_unit):
 def test_storage_without_smartctl_is_empty_not_an_error(fake_unit):
     r = fake_unit.get("/api/storage")
     assert r.status_code == 200
-    assert r.json() == {"drives": []}
+    assert r.json()["drives"] == [] and r.json()["hint"]       # no drives, but it says why
 
 
 def test_unknown_radio_and_power_actions_are_rejected(fake_unit):

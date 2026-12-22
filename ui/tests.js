@@ -5,17 +5,61 @@
 // ---------------- System / Battery / Storage (detail views) ----------------
 TESTS.system = () => {
   const s = S.summary.system, d = s.dmi;
-  const ref = openModal({ title: 'System', body: kv([
+  const info = kv([
     ['Vendor / model', `${d.sys_vendor} ${d.product_name}`], ['Version', d.product_version], ['Serial', d.product_serial],
     ['SKU', d.product_sku], ['Family', d.product_family], ['Board', `${d.board_vendor} ${d.board_name} ${d.board_version}`],
     ['BIOS', `${d.bios_vendor} ${d.bios_version} (${d.bios_date})`], ['Chassis', d.chassis_name],
     ['CPU', `${s.cpu.model} · ${s.cpu.threads} threads`],
-    ['Memory', h('div', {}, `${s.memory.total_gb} GB total`, ...s.memory.modules.map((m) => h('div', { class: 'small muted' }, `${m.slot}: ${m.size} ${m.type} ${m.speed} ${m.manufacturer} ${m.part}`)))],
+    ['Memory', h('div', {}, `${s.memory.installed_gb || s.memory.total_gb} GB installed (${s.memory.total_gb} GB usable)`, ...s.memory.modules.map((m) => h('div', { class: 'small muted' }, `${m.slot}: ${m.size} ${m.type} ${m.speed} ${m.manufacturer} ${m.part}`)))],
     ['Graphics', s.gpu.join(', ')], ['Displays', s.displays.map((x) => `${x.connector} ${x.resolution}`).join(', ')],
-    ['Profile', `${S.profile.name} (${S.profile.id})`],
-    ['Input devices', h('div', {}, ...S.summary.inputs.map((i) => h('div', { class: 'small' }, `${i.kind}: ${i.name}`)))],
-  ]) });
+  ]);
+  const ref = openModal({ title: 'System', body: h('div', {}, info) });
   return ref;
+};
+
+// ---------------- Parts and QR labels ----------------
+// Every part of the unit gets a QR code holding "P/N:<part number>-S/N:<serial number>".
+// Print the label sheet, stick the labels on the parts, and scan them later to fill the numbers in.
+async function loadParts() {
+  if (S.parts.length) return;
+  try { S.parts = await api('/api/parts'); } catch (_) { S.parts = []; }
+}
+TESTS.parts = async () => {
+  await loadParts();
+  const list = h('div', { class: 'parts' });
+  const msg = h('p', { class: 'muted small' });
+  const draw = () => {
+    list.replaceChildren(...S.parts.map((p, i) => {
+      const img = h('img', { class: 'qr', alt: '' });
+      const showQr = () => { const has = p.pn || p.sn; img.hidden = !has; if (has) img.src = `/api/qr.svg?pn=${encodeURIComponent(p.pn)}&sn=${encodeURIComponent(p.sn)}`; };
+      const input = (key, label) => {
+        const el = h('input', { type: 'text', value: p[key], placeholder: label, 'aria-label': `${p.part} ${label}` });
+        let t = 0; el.addEventListener('input', () => { p[key] = el.value.trim(); clearTimeout(t); t = setTimeout(showQr, 250); });
+        return el;
+      };
+      showQr();
+      return h('div', { class: 'card part' }, img,
+        h('div', { class: 'fields' }, h('div', { class: 'partname' }, p.part, p.auto ? h('span', { class: 'tag' }, 'read from the unit') : null),
+          h('label', {}, h('span', {}, 'Part number'), input('pn', 'P/N')), h('label', {}, h('span', {}, 'Serial number'), input('sn', 'S/N')),
+          h('div', { class: 'row-btns' }, h('button', { onclick: () => scanPartDialog(draw, p) }, 'Scan label'),
+            (i >= 4 && !p.auto) ? h('button', { onclick: () => { S.parts.splice(i, 1); draw(); } }, 'Remove') : null)));
+    }));
+  };
+  draw();
+  const body = h('div', {}, h('p', { class: 'muted' }, 'Type or scan the part number and serial number of each part. A QR label appears for it. Scan the label later to fill the numbers in again. Format: P/N:partnumber-S/N:serialnumber'), list, msg);
+  const ref = openModal({ title: 'Parts and QR labels', body });
+  const name = h('input', { type: 'text', placeholder: 'Add another part (e.g. Docking station)' });
+  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') addBtn.click(); });
+  const addBtn = h('button', { onclick: () => { if (!name.value.trim()) return; S.parts.push({ part: name.value.trim(), pn: '', sn: '', auto: false }); name.value = ''; draw(); } }, 'Add');
+  const save = h('button', { class: 'primary', onclick: async () => {
+    save.disabled = true; msg.className = 'muted small'; msg.textContent = 'Saving…';
+    try {
+      const r = await api('/api/labels', { method: 'POST', body: { parts: S.parts } });
+      msg.className = 'good small'; msg.textContent = `Saved ${r.file} on ${r.where}. Open it on a normal computer and print it (Ctrl+P).` + (r.persistent ? '' : ' Warning: this is not on the pen drive and is lost at shutdown.');
+    } catch (e) { msg.className = 'bad small'; msg.textContent = 'Could not save: ' + e.message; }
+    save.disabled = false;
+  } }, 'Save label sheet to the pen drive');
+  ref.el.append(h('div', { class: 'mf' }, name, addBtn, h('div', { class: 'grow' }), h('button', { onclick: () => scanPartDialog(draw) }, 'Scan any label'), save));
 };
 
 TESTS.battery = () => {
@@ -88,16 +132,24 @@ JOB_DONE.selftest = JOB_DONE.scan = () => { const s = storageSummary(); setResul
 
 TESTS.storage = () => {
   const ds = S.storage?.drives || [];
-  if (!ds.length) return openModal({ title: 'Storage', body: h('p', {}, 'No internal drive detected. Many refurb units arrive without one.') });
+  if (!ds.length) {
+    const st = S.storage || {};
+    return openModal({ title: 'Storage', body: h('div', {},
+      h('div', { class: 'card warnbox' }, h('b', {}, 'No internal drive was found.'), h('p', {}, st.hint || 'Many refurbished units arrive without a drive.')),
+      st.controllers?.length ? h('div', { class: 'section' }, h('h4', {}, 'Storage controllers the unit reports'), h('pre', { class: 'out' }, st.controllers.join('\n'))) : null,
+      h('p', { class: 'muted small' }, 'If the BIOS showed a hard drive or SMART warning at start-up, the drive is probably failing. Fit a known-good drive to be sure it is not the connector.')) });
+  }
   liveModal('Storage', () => [
     h('p', { class: 'muted' }, 'All drive tests only READ the drive. Nothing on it is changed. ' +
-      'Self-test: the drive checks itself (about 2 minutes). Quick scan: BenchCheck reads 512 spots across the whole drive (1-3 minutes). ' +
+      'Self-test: the drive checks itself (about 2 minutes). Quick scan: Pulse reads 512 spots across the whole drive (1-3 minutes). ' +
       'Full scan: reads every sector (SSD about 5-20 minutes, hard disk 1-3 hours).'),
     ...ds.map((d) => {
       const k = DISK_KEYS(d.device);
       const busy = [k.selftest, k.scan].some((x) => S.jobs[x]?.status === 'running');
       return h('div', { class: 'section' }, h('h4', {}, `/dev/${d.device}`), kv([
-        ['Verdict', h('b', { class: vClass(d.verdict) }, d.verdict.toUpperCase())],
+        ['Verdict', h('b', { class: vClass(d.verdict) }, ({ good: 'HEALTHY', warn: 'CHECK', bad: 'FAILING', unknown: 'UNKNOWN' })[d.verdict])],
+        d.reasons?.length && ['Why', h('ul', { class: 'guide' }, d.reasons.map((r) => h('li', {}, r)))],
+        d.kernel_errors?.length && ['Kernel log', h('pre', { class: 'out' }, d.kernel_errors.join('\n'))],
         ['Model', d.model], ['Serial', d.serial], ['Size', d.size], ['Interface', d.transport], ['Firmware', d.firmware],
         ['SMART overall', d.smart_passed === true ? 'PASSED' : d.smart_passed === false ? 'FAILED' : 'n/a'],
         ['Power-on hours', d.power_on_hours], ['Power cycles', d.power_cycles], ['Temperature', d.temperature_c != null ? `${d.temperature_c} °C` : null],
@@ -133,7 +185,7 @@ TESTS.memory = () => {
     h('p', { class: 'muted' }, 'Writes patterns into free RAM and reads them back. Any difference means a faulty memory stick or slot. ' +
       'Linux needs some RAM itself, so about 90% of the free RAM is tested, using every CPU core. ' +
       'Quick: 1 GB, 1-5 minutes. Full: all free RAM, about 1-5 minutes per GB.'),
-    h('p', {}, `Installed: ${S.summary.system.memory.total_gb} GB`),
+    h('p', {}, `Installed: ${S.summary.system.memory.installed_gb || S.summary.system.memory.total_gb} GB`),
     h('div', { class: 'row-btns' },
       h('button', { disabled: busy(), onclick: () => startJob('memory', 'memory', { mode: 'quick' }) }, 'Quick test'),
       h('button', { disabled: busy(), onclick: () => startJob('memory', 'memory', { mode: 'full' }) }, 'Full test')),
@@ -188,32 +240,62 @@ TESTS.cpu = () => {
 };
 
 // ---------------- Keyboard ----------------
-function parseLayout(rows) {
-  // "Q" -> KEY_Q; ["KEY_LEFTSHIFT","Shift",2.2]; null -> spacer
-  return rows.map((row) => row.map((k) => {
-    if (k === null) return { gap: true, w: 1 };
-    if (typeof k === 'string') return { code: 'KEY_' + k.toUpperCase(), label: k, w: 1 };
-    return { code: k[0], label: k[1], w: k[2] || 1 };
-  }));
+function parseLayout(layout) {
+  // Positioned format: {width, height, keys: [[code, label, x, y, w, h, group]]} (units of one key).
+  if (layout.keys) return { w: layout.width, h: layout.height, keys: layout.keys.map((k) => ({ code: k[0], label: k[1], x: k[2], y: k[3], w: k[4], h: k[5], group: k[6] || '' })) };
+  // Row format (laptop-us.json): "Q" -> KEY_Q; [code, label, width, group]; null / {gap: width} -> spacer.
+  const keys = []; let wmax = 0;
+  layout.rows.forEach((row, r) => {
+    let x = 0;
+    for (const k of row) {
+      if (k === null) { x += 1; continue; }
+      if (!Array.isArray(k) && typeof k === 'object') { x += k.gap; continue; }
+      const key = typeof k === 'string' ? { code: 'KEY_' + k.toUpperCase(), label: k, w: 1, group: '' } : { code: k[0], label: k[1], w: k[2] || 1, group: k[3] || '' };
+      keys.push({ ...key, x, y: r * 1.1, h: 1 }); x += key.w;
+    }
+    wmax = Math.max(wmax, x);
+  });
+  return { w: wmax, h: layout.rows.length * 1.1, keys };
 }
 
 TESTS.keyboard = async () => {
   let layout;
-  try { layout = await (await fetch(`layouts/${S.profile.keyboard_layout || 'laptop-us'}.json`)).json(); }
+  try { layout = await (await fetch(`layouts/${S.profile.keyboard_layout || 'full-us'}.json`)).json(); }
   catch (_) { layout = await (await fetch('layouts/laptop-us.json')).json(); }
-  const rows = parseLayout(layout.rows);
-  const keyEls = {}, tested = new Set(), others = new Map();
-  const total = rows.flat().filter((k) => !k.gap).length;
+  const lay = parseLayout(layout);
+  const keyEls = {}, keyGroup = {}, tested = new Set(), others = new Map();
+  const need = { numpad: false, media: false, intl: false };      // groups that count as required
+  const isRequired = (code) => !keyGroup[code] || need[keyGroup[code]];
+  const requiredCodes = () => Object.keys(keyEls).filter(isRequired);
   const progress = h('span', { class: 'muted' });
   const othersEl = h('div', { class: 'others' });
   const scanEl = h('div', { class: 'small muted' });
   const devEl = h('div', { class: 'small muted' });
-  const kb = h('div', { class: 'kb' }, rows.map((r) => h('div', { class: 'row' }, r.map((k) => {
-    const el = h('div', { class: 'key' + (k.gap ? ' gap' : ''), style: `width:${k.w * 56}px` }, k.label || '');
-    if (!k.gap) keyEls[k.code] = el;
-    return el;
-  }))));
-  const upd = () => { progress.textContent = `${tested.size} / ${total} keys`; };
+  // One key unit is as wide as the screen allows (limited by height too), so the keyboard fills the window.
+  const kb = h('div', { class: 'kb' });
+  const place = () => {
+    const availW = Math.max(300, (kb.parentElement ? kb.parentElement.clientWidth : innerWidth) - 8), availH = Math.max(200, innerHeight * 0.58);
+    const u = Math.floor(Math.min(availW / lay.w, availH / lay.h));
+    kb.style.width = `${Math.round(lay.w * u)}px`; kb.style.height = `${Math.round(lay.h * u)}px`;
+    kb.style.setProperty('--u', u + 'px');
+  };
+  for (const k of lay.keys) {
+    const el = h('div', { class: 'key' + (k.group ? ' g-' + k.group : '') + (k.label.length > 3 ? ' long' : ''),
+      style: `left:calc(var(--u) * ${k.x});top:calc(var(--u) * ${k.y});width:calc(var(--u) * ${k.w} - 5px);height:calc(var(--u) * ${k.h} - 5px)` }, k.label);
+    keyEls[k.code] = el; keyGroup[k.code] = k.group;
+    kb.append(el);
+  }
+  addEventListener('resize', place);
+  const toggles = h('div', { class: 'chips' });
+  const drawToggles = () => toggles.replaceChildren(...[['numpad', 'Number pad'], ['media', 'Media / Fn keys'], ['intl', 'Extra "< >" key']].filter(([g]) => lay.keys.some((k) => k.group === g)).map(([g, label]) =>
+    h('button', { class: need[g] ? 'on' : '', onclick: () => { need[g] = !need[g]; drawToggles(); upd(); } }, `${need[g] ? '✓ Must work: ' : 'Optional: '}${label}`)));
+  drawToggles();
+  const upd = () => {
+    const req = requiredCodes();
+    const done = req.filter((c) => tested.has(c)).length, bonus = [...tested].filter((c) => keyEls[c] && !isRequired(c)).length;
+    progress.textContent = `${done} / ${req.length} keys` + (bonus ? ` (+${bonus} optional)` : '');
+    Object.entries(keyEls).forEach(([c, el]) => el.classList.toggle('opt', !isRequired(c)));
+  };
   upd();
   let escTimes = [];
   const ws = new WebSocket(`ws://${location.host}/ws/keyboard`);
@@ -239,11 +321,13 @@ TESTS.keyboard = async () => {
   ws.onerror = () => { devEl.textContent = 'Could not connect to the key reader.'; };
   const body = h('div', {},
     h('p', { class: 'muted' }, 'Press every key. Keys turn blue while held and green once released. A key that stays blue is stuck. Fn combinations (brightness, volume, etc.) appear under “Other keys”. Press Esc three times quickly to close. Keys are captured, so shortcuts cannot close the app.'),
-    kb, othersEl, scanEl, devEl);
-  const ref = openModal({ title: 'Keyboard test', body, full: true, onClose: () => ws.close() });
+    toggles, kb, othersEl, scanEl, devEl);
+  const ref = openModal({ title: 'Keyboard test', body, full: true, onClose: () => { ws.close(); removeEventListener('resize', place); } });
+  requestAnimationFrame(place);
   ref.el.append(h('div', { class: 'mf' }, verdictButtons('keyboard', () => {
-    const missing = Object.keys(keyEls).filter((k) => !tested.has(k)).map((k) => k.replace('KEY_', ''));
-    return `${tested.size}/${total} keys` + (missing.length && missing.length < 15 ? ` · untested: ${missing.join(' ')}` : '');
+    const req = requiredCodes();
+    const missing = req.filter((k) => !tested.has(k)).map((k) => k.replace('KEY_', ''));
+    return `${req.length - missing.length}/${req.length} keys` + (missing.length && missing.length < 15 ? ` · untested: ${missing.join(' ')}` : '');
   }, ref, [progress, h('button', { onclick: () => { tested.clear(); others.clear(); othersEl.replaceChildren(); Object.values(keyEls).forEach((e) => e.classList.remove('ok', 'down')); upd(); } }, 'Reset')])));
 };
 
@@ -352,17 +436,21 @@ TESTS.touch = () => {
 };
 
 // ---------------- Screen ----------------
-const SCREEN_DEFECTS = ['Dead pixels', 'Stuck / bright pixels', 'Burn-in / image retention', 'Lines', 'Backlight bleed',
-  'Pressure marks / white spots', 'Discoloration / yellowing', 'Delamination / bubbles', 'Scratches'];
+const SCREEN_DEFECTS = ['Dead pixels', 'Stuck / bright pixels', 'Burn-in', 'Image retention', 'Lines', 'Flicker', 'Backlight bleed', 'Clouding / mura',
+  'Pressure marks / white spots', 'Discoloration / yellowing', 'Delamination / bubbles', 'Scratches', 'Cracked glass'];
 
 TESTS.screen = () => {
   const leds = S.summary.leds.screen;
   const body = h('div');
-  const run = () => colorSequence(() => {});
+  const run = () => runScreenSteps(SCREEN_STEPS);
+  const runRetention = () => runScreenSteps(RETENTION_STEPS);
   body.append(
     h('div', { class: 'section' }, h('h4', {}, 'Colour / burn-in test'),
-      h('p', { class: 'muted' }, 'Full-screen colours one after another. Tap, click or press any key for the next one. Burn-in and image retention show best on the 50% and 20% grey screens; look for ghost outlines of old taskbars or app windows. Look closely for dead (black) or stuck (coloured) pixels on each colour.'),
-      h('button', { class: 'primary', onclick: run }, 'Start colour test')),
+      h('p', { class: 'muted' }, `${SCREEN_STEPS.length} full-screen colours and patterns, each with a note on what to look for. Tap, click or press any key for the next one; Left arrow or Back goes back, T hides the tips, Esc exits. Burn-in and image retention show best on the grey screens. Read the guide first if you are new to this.`),
+      h('div', { class: 'row-btns' },
+        h('button', { class: 'primary', onclick: run }, `Start screen test (${SCREEN_STEPS.length} screens)`),
+        h('button', { onclick: runRetention }, 'Image retention check (1 min)'),
+        h('button', { onclick: screenGuide }, 'Screen guide'))),
     leds.length ? h('div', { class: 'section' }, h('h4', {}, 'Brightness'), ...leds.map((l) => {
       const slider = h('input', { type: 'range', min: 5, max: 100, value: Math.round(l.value / l.max * 100) });
       slider.addEventListener('input', () => api('/api/backlight', { method: 'POST', body: { name: l.name, percent: +slider.value } }));
@@ -373,38 +461,13 @@ TESTS.screen = () => {
   const drawChips = () => chips.replaceChildren(...SCREEN_DEFECTS.map((d) => h('button', { class: defects.has(d) ? 'on' : '', onclick: () => { defects.has(d) ? defects.delete(d) : defects.add(d); drawChips(); } }, d)));
   drawChips();
   const gradeChips = h('div', { class: 'chips' });
-  const drawGrade = () => gradeChips.replaceChildren(...['A', 'B', 'C', 'D'].map((g) => h('button', { class: S.grade.screen === g ? 'on' : '', onclick: () => { S.grade.screen = g; drawGrade(); } }, `Grade ${g}`)));
+  const drawGrade = () => gradeChips.replaceChildren(...GRADES.map((g) => h('button', { class: S.grade.screen === g ? 'on' : '', onclick: () => { S.grade.screen = S.grade.screen === g ? '' : g; drawGrade(); } }, g)));
   drawGrade();
   body.append(h('div', { class: 'section' }, h('h4', {}, 'Defects seen'), chips), h('div', { class: 'section' }, h('h4', {}, 'Screen grade'), gradeChips));
   const save = () => { S.grade.defects = [...new Set([...S.grade.defects.filter((d) => !SCREEN_DEFECTS.includes(d)), ...defects])]; };
   const ref = openModal({ title: 'Screen test', body, onClose: save });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('screen', () => { save(); return [S.grade.screen && `Grade ${S.grade.screen}`, [...defects].join(', ') || 'no defects'].filter(Boolean).join(' · '); }, ref)));
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('screen', () => { save(); return [S.grade.screen && `Screen grade ${S.grade.screen}`, [...defects].join(', ') || 'no defects'].filter(Boolean).join(' · '); }, ref)));
 };
-
-function colorSequence(done) {
-  const steps = [
-    ['#000000', 'Black: look for stuck/bright pixels and backlight bleed'], ['#ffffff', 'White: dead pixels, dim areas, pressure marks'],
-    ['#ff0000', 'Red'], ['#00ff00', 'Green'], ['#0000ff', 'Blue'],
-    ['#808080', '50% grey: burn-in / image retention'], ['#333333', '20% grey: burn-in, uneven backlight'],
-    ['linear-gradient(90deg,#000,#fff)', 'Gradient: banding'],
-    ['repeating-conic-gradient(#000 0 25%,#fff 0 50%) 0 0/8px 8px', 'Checkerboard: flicker, lines'],
-  ];
-  let i = 0;
-  const hint = h('div', { class: 'hint' });
-  const el = h('div', { class: 'colorscreen' }, hint);
-  const show = () => {
-    if (i >= steps.length) { el.remove(); removeEventListener('keydown', key, true); done(); return; }
-    el.style.background = steps[i][0];
-    hint.textContent = `${i + 1}/${steps.length} · ${steps[i][1]}`;
-    hint.style.opacity = 1; setTimeout(() => { hint.style.opacity = 0; }, 1800);
-  };
-  const next = () => { i++; show(); };
-  const key = (e) => { e.preventDefault(); if (e.key === 'Escape') { i = steps.length; } next(); };
-  el.addEventListener('pointerdown', next);
-  addEventListener('keydown', key, true);
-  document.body.append(el);
-  show();
-}
 
 // ---------------- Camera ----------------
 TESTS.camera = async () => {
@@ -436,41 +499,95 @@ TESTS.camera = async () => {
 
 // ---------------- Audio ----------------
 TESTS.audio = () => {
-  const ac = new AudioContext();
-  const tone = (pan, secs = 1.2) => {
-    const o = ac.createOscillator(), g = ac.createGain(), p = ac.createStereoPanner();
-    o.frequency.setValueAtTime(330, ac.currentTime); o.frequency.exponentialRampToValueAtTime(1200, ac.currentTime + secs);
-    p.pan.value = pan; g.gain.value = 0.35;
-    o.connect(g).connect(p).connect(ac.destination); o.start(); o.stop(ac.currentTime + secs);
+  // The sound is played and recorded by the backend (see backend/probes/audio.py), so it
+  // works the same on every unit and does not depend on the browser's audio support.
+  let alive = true, dev = null, spoke = false, micResult = null, current = null;
+  const status = h('div', { class: 'statusline' }, 'Looking for sound devices…');
+  const meterBar = h('i');
+  const meter = h('div', { class: 'meter' }, meterBar);
+  const micText = h('div', { class: 'statusline muted' }, 'Press Record, then talk or tap near the microphone.');
+  const spkName = h('div', { class: 'devname' }, '…'), micName = h('div', { class: 'devname' }, '…');
+  const vol = h('input', { type: 'range', min: 0, max: 100, value: 85, 'aria-label': 'Volume' });
+  const volText = h('span', { class: 'muted' }, '85%');
+  const noDev = h('div', { class: 'card warnbox', hidden: true });
+  const spkBtns = [], micBtns = [];
+
+  const run = async (kind, params, onTick) => {
+    const j0 = await api(`/api/jobs/${kind}`, { method: 'POST', body: params });
+    current = j0;
+    let j = j0;
+    while (alive && j.status === 'running') {
+      await new Promise((r) => setTimeout(r, 150));
+      try { j = await api(`/api/jobs/${j0.id}`); } catch (_) { break; }
+      if (onTick) onTick(j);
+    }
+    current = null;
+    return j;
   };
-  const meter = h('div', { class: 'meter' }, h('div'));
-  const status = h('p', { class: 'muted' }, 'Speak or tap near the microphone: the bar should move.');
-  const player = h('audio', { controls: true });
-  let micStream = null, raf = 0;
-  (async () => {
-    try {
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-      const an = ac.createAnalyser(); an.fftSize = 512; ac.createMediaStreamSource(micStream).connect(an);
-      const buf = new Uint8Array(an.fftSize);
-      const loop = () => { an.getByteTimeDomainData(buf); let peak = 0; for (const v of buf) peak = Math.max(peak, Math.abs(v - 128)); meter.firstChild.style.width = Math.min(100, peak / 128 * 140) + '%'; raf = requestAnimationFrame(loop); };
-      loop();
-    } catch (e) { status.textContent = 'No microphone available: ' + e.message; }
-  })();
-  const record = () => {
-    if (!micStream) return;
-    const rec = new MediaRecorder(micStream), chunks = [];
-    rec.ondataavailable = (e) => chunks.push(e.data);
-    rec.onstop = () => { player.src = URL.createObjectURL(new Blob(chunks)); player.play(); status.textContent = 'Playing back the recording…'; };
-    rec.start(); status.textContent = 'Recording for 4 seconds…';
-    setTimeout(() => rec.stop(), 4000);
+  const busy = (on) => [...spkBtns, ...micBtns].forEach((b) => { b.disabled = on; });
+
+  const play = async (channel, label) => {
+    busy(true); status.className = 'statusline'; status.textContent = `Playing on the ${label}…`;
+    const j = await run('tone', { target: channel });
+    busy(false);
+    if (j.status === 'error' || j.result?.error) { status.className = 'statusline bad'; status.textContent = 'Could not play: ' + (j.message || j.result?.error); return; }
+    spoke = true;
+    status.className = 'statusline good'; status.textContent = `Played on the ${label}. Did you hear it?`;
   };
-  const body = h('div', {},
-    h('div', { class: 'section' }, h('h4', {}, 'Speakers'), h('p', { class: 'muted' }, 'Each button plays a rising tone. Check that the sound comes from the correct side and listen for crackle or distortion at high volume (volume keys).'),
-      h('div', { class: 'chips' }, h('button', { onclick: () => tone(-1) }, '◀ Left'), h('button', { onclick: () => tone(1) }, 'Right ▶'), h('button', { onclick: () => tone(0, 2) }, 'Both'))),
-    h('div', { class: 'section' }, h('h4', {}, 'Microphone'), meter, status, h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: record }, 'Record 4 s and play back')), player),
-    h('p', { class: 'small muted' }, 'Headphone jack: plug headphones in and repeat the speaker test.'));
-  const ref = openModal({ title: 'Audio test', body, onClose: () => { cancelAnimationFrame(raf); if (micStream) micStream.getTracks().forEach((t) => t.stop()); ac.close(); } });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('audio', null, ref)));
+  const record = async () => {
+    busy(true); meterBar.style.width = '0%'; micResult = null;
+    micText.className = 'statusline'; micText.textContent = 'Recording for 4 seconds… talk or tap near the microphone.';
+    const j = await run('mic', { seconds: 4 }, (t) => { meterBar.style.width = Math.max(0, Math.min(100, (Number(t.level_db) + 60) / 60 * 100)) + '%'; });
+    const r = j.result || {};
+    if (j.status !== 'done' || r.error) { busy(false); micText.className = 'statusline bad'; micText.textContent = 'Recording failed: ' + (r.error || j.message); return; }
+    micResult = r;
+    micText.className = 'statusline ' + { good: 'good', warn: 'warnc', bad: 'bad' }[r.verdict];
+    micText.textContent = r.text + ' Playing it back…';
+    await run('playback', {});
+    busy(false);
+    micText.textContent = r.text;
+  };
+  const stepBtn = (label, fn, cls = '') => { const b = h('button', { class: cls, onclick: fn }, label); return b; };
+  spkBtns.push(stepBtn('◀  Left', () => play('left', 'left speaker')), stepBtn('Both', () => play('both', 'speakers'), 'primary'), stepBtn('Right  ▶', () => play('right', 'right speaker')));
+  micBtns.push(stepBtn('● Record 4 s and play back', record, 'primary'));
+
+  vol.addEventListener('input', () => { volText.textContent = vol.value + '%'; });
+  vol.addEventListener('change', () => api('/api/audio/volume', { method: 'POST', body: { percent: Number(vol.value), sink: dev?.default_sink || '' } }).catch(() => {}));
+
+  const refresh = async () => {
+    try { dev = await api('/api/audio'); } catch (_) { return; }
+    if (!alive) return;
+    const sink = dev.sinks.find((d) => d.name === dev.default_sink) || dev.sinks[0];
+    const src = dev.sources.find((d) => d.name === dev.default_source) || dev.sources[0];
+    spkName.textContent = sink ? sink.description : 'No speaker found';
+    micName.textContent = src ? src.description : 'No microphone found';
+    if (sink && sink.volume_pct != null && document.activeElement !== vol) { vol.value = sink.volume_pct; volText.textContent = sink.volume_pct + '%'; }
+    spkBtns.forEach((b) => { if (!current) b.disabled = !sink; });
+    micBtns.forEach((b) => { if (!current) b.disabled = !src; });
+    if (!sink && !src) {
+      noDev.hidden = false;
+      noDev.replaceChildren(h('b', {}, 'No sound device found.'),
+        h('p', { class: 'muted' }, dev.server ? 'The unit has no sound chip that Linux can see. If it should have one, this is a fault (or the sound chip is disabled in the BIOS).' : 'The sound system did not start.'),
+        dev.cards ? h('pre', { class: 'out' }, dev.cards) : null);
+      status.textContent = '';
+    } else {
+      noDev.hidden = true;
+      if (!spoke && !current) status.textContent = 'Press a button and listen. Use the slider if it is too quiet.';
+    }
+  };
+  refresh();
+  const timer = setInterval(() => { if (!current) refresh(); }, 3000);
+
+  const body = h('div', { class: 'audio' },
+    noDev,
+    h('div', { class: 'card' }, h('div', { class: 'cardhead' }, h('h4', {}, 'Speakers'), spkName),
+      h('div', { class: 'chips' }, spkBtns),
+      h('div', { class: 'voliline' }, h('span', { class: 'muted' }, 'Volume'), vol, volText), status),
+    h('div', { class: 'card' }, h('div', { class: 'cardhead' }, h('h4', {}, 'Microphone'), micName),
+      meter, micText, h('div', { class: 'chips' }, micBtns)),
+    h('p', { class: 'small muted' }, 'Headphone jack: plug headphones in and play the tones again. Listen for crackle or buzzing, and check that left and right are on the correct sides.'));
+  const ref = openModal({ title: 'Sound test', body, onClose: () => { alive = false; clearInterval(timer); if (current) api(`/api/jobs/${current.id}/cancel`, { method: 'POST' }).catch(() => {}); } });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('audio', () => `Speakers ${spoke ? 'played' : 'not played'}${micResult ? '; microphone: ' + micResult.verdict : ''}`, ref)));
 };
 
 // ---------------- Ports ----------------
@@ -534,6 +651,8 @@ TESTS.radios = () => {
 };
 
 // ---------------- Grade & save ----------------
+// Grades from worst to best.
+const GRADES = ['True', 'Shopify', 'Amazon'];
 TESTS.grade = () => {
   const G = S.grade;
   const chipRow = (field, opts) => {
@@ -551,9 +670,10 @@ TESTS.grade = () => {
   const out = h('div');
   const summaryTbl = kv(Object.entries(autoResults()).map(([, r]) => [r.label, h('span', { class: { pass: 'good', fail: 'bad', warn: 'warnc' }[r.status] || 'muted' }, r.status.toUpperCase())]));
   const body = h('div', {},
-    h('div', { class: 'section' }, h('h4', {}, 'Overall grade'), chipRow('overall', ['A', 'B', 'C', 'D', 'Parts only'])),
-    h('div', { class: 'section' }, h('h4', {}, 'Screen grade'), chipRow('screen', ['A', 'B', 'C', 'D'])),
-    h('div', { class: 'section' }, h('h4', {}, 'Case grade'), chipRow('case', ['A', 'B', 'C', 'D'])),
+    h('p', { class: 'muted' }, 'Grades, worst to best: True → Shopify → Amazon.'),
+    h('div', { class: 'section' }, h('h4', {}, 'Overall grade'), chipRow('overall', [...GRADES, 'Parts only'])),
+    h('div', { class: 'section' }, h('h4', {}, 'Screen grade'), chipRow('screen', GRADES)),
+    h('div', { class: 'section' }, h('h4', {}, 'Case grade'), chipRow('case', GRADES)),
     h('div', { class: 'section' }, h('h4', {}, 'Cosmetic / physical defects'), defectRow),
     h('div', { class: 'section' }, h('h4', {}, 'Tech and notes'), tech, h('div', { style: 'height:8px' }), notes),
     h('div', { class: 'section' }, h('h4', {}, 'Test results'), summaryTbl), out);
@@ -562,7 +682,7 @@ TESTS.grade = () => {
   const saveBtn = h('button', { class: 'primary', onclick: async () => {
     sync(); saveBtn.disabled = true;
     try {
-      const r = await api('/api/report', { method: 'POST', body: { results: autoResults(), grade: G } });
+      const r = await api('/api/report', { method: 'POST', body: { results: autoResults(), grade: G, components: S.parts.filter((x) => x.pn || x.sn) } });
       out.replaceChildren(h('p', { class: r.persistent ? 'good' : 'bad' }, `Saved ${r.file} to ${r.where}.` + (r.persistent ? '' : ' Plug in a USB stick and save again to keep it.')));
     } catch (e) { out.replaceChildren(h('p', { class: 'bad' }, 'Save failed: ' + e.message)); }
     saveBtn.disabled = false;

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Runs while the ISO is being built, before the image is written.
+# Puts the Pulse name in the boot menus instead of "Live system". Only the labels change.
+# Binary hooks can start in the build folder or inside binary/, so look in both places.
+for base in . binary; do
+  for f in "$base"/boot/grub/*.cfg "$base"/isolinux/*.cfg "$base"/boot/grub/*/*.cfg; do
+    [ -f "$f" ] || continue
+    if grep -q "Live system" "$f"; then
+      sed -i 's/Live system/Pulse by Sahil Patel/g' "$f"
+      echo "branding: renamed boot menu entries in $f"
+    fi
+  done
+done
+echo "branding: done (working folder: $(pwd))"
+exit 0

@@ -29,6 +29,7 @@ mesa-utils
 libgl1-mesa-dri
 mesa-vulkan-drivers
 fonts-dejavu-core
+fonts-inter
 curl
 
 # --- audio ---
@@ -37,6 +38,9 @@ pipewire-pulse
 pipewire-alsa
 wireplumber
 alsa-utils
+alsa-ucm-conf
+pipewire-bin
+pulseaudio-utils
 
 # --- backend ---
 python3
@@ -47,6 +51,7 @@ python3-evdev
 python3-jinja2
 python3-yaml
 python3-serial
+python3-qrcode
 
 # --- hardware tools ---
 dmidecode
@@ -65,3 +70,4 @@ modemmanager
 dosfstools
 exfatprogs
 ntfs-3g
+kbd

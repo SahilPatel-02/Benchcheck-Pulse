@@ -44,3 +44,8 @@ def test_nmea_fix_and_satellites():
     ])
     assert fix is True and sats == 11
     assert radios._nmea_summary(["$GPGGA,,,,,,0,00,,,M,,M,,*66"]) == (False, 0)
+
+
+def test_installed_memory_is_the_sum_of_the_modules():
+    from backend.probes.sysinfo import module_gb
+    assert module_gb("8 GB") == 8 and module_gb("8192 MB") == 8 and module_gb("No Module Installed") == 0

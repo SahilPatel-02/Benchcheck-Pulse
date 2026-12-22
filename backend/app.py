@@ -1,4 +1,4 @@
-"""BenchCheck backend: serves the dashboard UI and reads the hardware.
+"""Pulse backend: serves the dashboard UI and reads the hardware.
 
 Run (as root, on the unit):  python3 -m uvicorn backend.app:app --host 127.0.0.1 --port 8080
 """
@@ -7,15 +7,16 @@ import subprocess
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
-from . import jobs, profiles, report
-from .probes import (battery, cpu_stress, disk_tests, input_events, leds, memtest,  # noqa: F401
+from . import jobs, labels, profiles, report
+from .probes import (audio, battery, cpu_stress, disk_tests, input_events, leds, memtest,  # noqa: F401
                      radios, storage, sysinfo, usb_ports)
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 
-app = FastAPI(title="BenchCheck")
+app = FastAPI(title="Pulse")
 _usb = None
 _cache = {}
 
@@ -139,6 +140,19 @@ def cancel_job(job_id: str):
     return job.snapshot()
 
 
+# ---- sound: devices and volume (the tests themselves are jobs: tone, mic, playback) ----
+@app.get("/api/audio")
+async def get_audio():
+    return await asyncio.to_thread(audio.list_devices)
+
+
+@app.post("/api/audio/volume")
+def set_audio_volume(body: dict = Body(...)):
+    if not audio.set_volume(float(body.get("percent", 80)), str(body.get("sink") or "")):
+        raise HTTPException(400, "could not set the volume")
+    return {"ok": True}
+
+
 @app.get("/api/report/target")
 async def report_target():
     return await asyncio.to_thread(report.find_target)
@@ -150,6 +164,37 @@ async def save_report(payload: dict = Body(...)):
     stor = _cache.get("storage") or await asyncio.to_thread(storage.collect)
     return await asyncio.to_thread(report.save, payload, system, battery.collect(), stor,
                                    profiles.match(system["dmi"]))
+
+
+# ---- QR labels for the unit's parts ----
+@app.get("/api/parts")
+async def get_parts():
+    system = await asyncio.to_thread(_system)
+    stor = _cache.get("storage") or await asyncio.to_thread(storage.collect)
+    return labels.collect_parts(system, battery.collect(), stor)
+
+
+@app.get("/api/qr.svg")
+def qr_svg(pn: str = "", sn: str = ""):
+    return Response(labels.qr_svg(labels.label_text(pn[:80], sn[:80])), media_type="image/svg+xml")
+
+
+@app.post("/api/labels")
+async def save_labels(body: dict = Body(...)):
+    system = await asyncio.to_thread(_system)
+    dmi = system.get("dmi", {})
+    unit = f"{dmi.get('sys_vendor', '')} {dmi.get('product_name', '')} {dmi.get('product_serial', '')}".strip() or "unit"
+    parts = [p for p in body.get("parts", []) if isinstance(p, dict)]
+    return await asyncio.to_thread(labels.save_sheet, unit, parts)
+
+
+@app.post("/api/console")
+def technician_console():
+    """Switch to the text console (tty2) for troubleshooting. Back: Ctrl+Alt+F1, or type  sudo chvt 1"""
+    rc = subprocess.run(["chvt", "2"], capture_output=True).returncode
+    if rc != 0:
+        raise HTTPException(500, "could not switch to the text console")
+    return {"ok": True}
 
 
 @app.post("/api/power/{action}")

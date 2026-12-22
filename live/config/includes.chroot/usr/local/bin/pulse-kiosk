@@ -1,10 +1,10 @@
 #!/bin/sh
 # Starts the full-screen dashboard: cage (a Wayland kiosk compositor) running Chromium.
-# Started by benchcheck-kiosk.service (no login), which restarts it if it is closed.
+# Started by pulse-kiosk.service (no login), which restarts it if it is closed.
 # If the GPU driver fails (cage exits within a few seconds), the next attempt
 # falls back to software rendering, which works on any display, just slower.
 
-STATE=/tmp/benchcheck-kiosk-failures
+STATE=/tmp/pulse-kiosk-failures
 FAILS=$(cat "$STATE" 2>/dev/null || echo 0)
 
 # Wait for the backend (up to 30 s).
@@ -32,7 +32,7 @@ cage -s -- chromium \
   --overscroll-history-navigation=0 --disable-pinch \
   --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required \
   --touch-events=enabled --password-store=basic \
-  --user-data-dir=/tmp/benchcheck-chromium $EXTRA \
+  --user-data-dir=/tmp/pulse-chromium $EXTRA \
   http://127.0.0.1:8080/
 
 if [ $(( $(date +%s) - START )) -lt 8 ]; then
