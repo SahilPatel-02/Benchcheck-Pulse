@@ -18,7 +18,7 @@ What it checks:
 | RAM test (memtester on ~90% of free RAM, all cores) | Cameras, speakers left/right with volume, microphone with live level and playback |
 | CPU stress test: temperature, clock speed, fan, throttling | Every USB port (with speed), Ethernet link, video out |
 | Drive self-test and read-only surface scan (bad / slow sectors) | Wi-Fi, Bluetooth, LTE modem/SIM, GPS |
-| **QR labels** for every part (unit, battery, RAM, drives, detachable keyboard…): `P/N:…-S/N:…`; scan them later to fill the numbers in | Screen: 23 colours and patterns with notes on what to look for, plus a guide to display faults |
+| **QR labels** for every part (unit, battery, RAM, drives, detachable keyboard…): `P/N:…-S/N:…`; scan them later to fill the numbers in | Screen: seven colours, four pictures, and moving colours that clear temporary burn |
 | | Grade: overall / screen / case, defect checklist, notes |
 
 Saving a report is optional. It is saved as an HTML file named
@@ -82,7 +82,7 @@ After that, the stick works on any work computer. No software is needed on them.
 Tips:
 - In the keyboard test the keys are captured. Close it with **Close**, or press **Esc three times** quickly.
 - In the touch test use **Move bar** to reach the cells under the toolbar.
-- The burn-in check is the screen test's 50% and 20% grey steps.
+- Burn marks show best on the screen test's grey steps. "Clear a burn mark" then tells temporary from permanent burn.
 
 ### Troubleshooting
 

@@ -441,26 +441,11 @@ TESTS.touch = () => {
 };
 
 // ---------------- Screen ----------------
-const SCREEN_DEFECTS = ['Dead pixels', 'Stuck / bright pixels', 'Burn-in', 'Image retention', 'Lines', 'Flicker', 'Backlight bleed', 'Clouding / mura',
-  'Pressure marks / white spots', 'Discoloration / yellowing', 'Delamination / bubbles', 'Scratches', 'Cracked glass'];
+const SCREEN_DEFECTS = ['Blemishes', 'Dead pixels', 'Yellow lines / tint', 'Temporary burn', 'Permanent burn', 'Lines', 'Pressure marks',
+  'Light leaking at edges', 'Flicker', 'Scratches', 'Cracked glass'];
 
 TESTS.screen = () => {
   const leds = S.summary.leds.screen;
-  const body = h('div');
-  const run = () => runScreenSteps(SCREEN_STEPS);
-  const runRetention = () => runScreenSteps(RETENTION_STEPS);
-  body.append(
-    h('div', { class: 'section' }, h('h4', {}, 'Colour / burn-in test'),
-      h('p', { class: 'muted' }, `${SCREEN_STEPS.length} full-screen colours and patterns, each with a note on what to look for. Tap, click or press any key for the next one; Left arrow or Back goes back, T hides the tips, Esc exits. Burn-in and image retention show best on the grey screens. Read the guide first if you are new to this.`),
-      h('div', { class: 'row-btns' },
-        h('button', { class: 'primary', onclick: run }, `Start screen test (${SCREEN_STEPS.length} screens)`),
-        h('button', { onclick: runRetention }, 'Image retention check (1 min)'),
-        h('button', { onclick: screenGuide }, 'Screen guide'))),
-    leds.length ? h('div', { class: 'section' }, h('h4', {}, 'Brightness'), ...leds.map((l) => {
-      const slider = h('input', { type: 'range', min: 5, max: 100, value: Math.round(l.value / l.max * 100) });
-      slider.addEventListener('input', () => api('/api/backlight', { method: 'POST', body: { name: l.name, percent: +slider.value } }));
-      return h('div', {}, h('div', { class: 'small muted' }, l.name), slider);
-    })) : h('p', { class: 'muted' }, 'No software brightness control found: test with the Fn brightness keys.'));
   const defects = new Set(S.grade.defects.filter((d) => SCREEN_DEFECTS.includes(d)));
   const chips = h('div', { class: 'chips' });
   const drawChips = () => chips.replaceChildren(...SCREEN_DEFECTS.map((d) => h('button', { class: defects.has(d) ? 'on' : '', onclick: () => { defects.has(d) ? defects.delete(d) : defects.add(d); drawChips(); } }, d)));
@@ -468,7 +453,48 @@ TESTS.screen = () => {
   const gradeChips = h('div', { class: 'chips' });
   const drawGrade = () => gradeChips.replaceChildren(...GRADES.map((g) => h('button', { class: S.grade.screen === g ? 'on' : '', onclick: () => { S.grade.screen = S.grade.screen === g ? '' : g; drawGrade(); } }, g)));
   drawGrade();
-  body.append(h('div', { class: 'section' }, h('h4', {}, 'Defects seen'), chips), h('div', { class: 'section' }, h('h4', {}, 'Screen grade'), gradeChips));
+
+  const swatches = (steps) => h('div', { class: 'swatches' }, ...steps.map((s, i) => h('button', { class: 'swatch', onclick: () => runScreenSteps(steps, i) },
+    h('i', { style: `background:${stepBackground(s)}` }), s.name)));
+  const card = (title, text, ...rest) => h('div', { class: 'scrcard' }, h('h4', {}, title), h('p', { class: 'muted' }, text), ...rest);
+
+  const burn = { pattern: 'strips', speed: 'Normal', minutes: 2 };
+  const choice = (field, opts) => {
+    const seg = h('div', { class: 'seg' });
+    const draw = () => seg.replaceChildren(...opts.map(([v, label]) => h('button', { class: burn[field] === v ? 'on' : '', onclick: () => { burn[field] = v; draw(); } }, label)));
+    draw();
+    return seg;
+  };
+  const result = h('div');
+  const setBurn = (kind) => {
+    defects.delete('Temporary burn'); defects.delete('Permanent burn');
+    if (kind) defects.add(kind);
+    drawChips();
+    result.replaceChildren(h('p', { class: 'small muted' }, { 'Temporary burn': 'Noted as temporary burn.', 'Permanent burn': 'Noted as permanent burn.' }[kind] || 'No burn noted.'));
+  };
+  const askBurn = () => result.replaceChildren(h('p', {}, 'What happened to the burn mark?'), h('div', { class: 'row-btns' },
+    h('button', { onclick: () => setBurn('Temporary burn') }, 'Gone or lighter'),
+    h('button', { onclick: () => setBurn('Permanent burn') }, 'No change'),
+    h('button', { onclick: () => setBurn('') }, 'There was no mark')));
+  const startBurn = () => runBurnClear(burn, (complete) => { if (complete) runScreenSteps(BURN_CHECK, 0, askBurn); });
+
+  const body = h('div', {},
+    h('div', { class: 'scrgrid' },
+      card('1. Colours', 'Look for blemishes, dead pixels, yellow lines and burn marks.', swatches(SCREEN_COLOURS),
+        h('button', { class: 'primary', onclick: () => runScreenSteps(SCREEN_COLOURS) }, 'Start colours')),
+      card('2. Pictures', 'Burn marks and tints often show better on a real scene.', swatches(SCREEN_PICTURES),
+        h('button', { class: 'primary', onclick: () => runScreenSteps(SCREEN_PICTURES) }, 'Start pictures')),
+      card('3. Clear a burn mark', 'Only if you saw one. Moving colours lighten a temporary burn. A permanent one stays.',
+        h('div', { class: 'burnopts' }, choice('pattern', [['strips', 'Colour strips'], ['gradient', 'Gradient']]),
+          choice('minutes', BURN_MINUTES.map((m) => [m, `${m} min`]))),
+        h('button', { class: 'primary', onclick: startBurn }, 'Start moving colours'), result)),
+    leds.length ? h('div', { class: 'section' }, h('h4', {}, 'Brightness (test at full)'), ...leds.map((l) => {
+      const slider = h('input', { type: 'range', min: 5, max: 100, value: Math.round(l.value / l.max * 100) });
+      slider.addEventListener('input', () => api('/api/backlight', { method: 'POST', body: { name: l.name, percent: +slider.value } }));
+      return slider;
+    })) : h('p', { class: 'muted' }, 'Set the brightness to full with the keyboard first.'),
+    h('div', { class: 'section' }, h('h4', {}, 'What did you see?'), chips),
+    h('div', { class: 'section' }, h('h4', {}, 'Screen grade'), gradeChips));
   const save = () => { S.grade.defects = [...new Set([...S.grade.defects.filter((d) => !SCREEN_DEFECTS.includes(d)), ...defects])]; };
   const ref = openModal({ title: 'Screen test', body, onClose: save });
   ref.el.append(h('div', { class: 'mf' }, verdictButtons('screen', () => { save(); return [S.grade.screen && `Screen grade ${S.grade.screen}`, [...defects].join(', ') || 'no defects'].filter(Boolean).join(' · '); }, ref)));
