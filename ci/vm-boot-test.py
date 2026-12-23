@@ -85,12 +85,16 @@ def main():
         f.truncate(4 * 1024**3)  # sparse file, takes no real space
 
     kvm = os.access("/dev/kvm", os.R_OK | os.W_OK)
+    # Safe mode on UEFI draws on the picture set up by the firmware, as on a real laptop. With "std", GRUB
+    # uses its own Bochs driver behind the firmware's back and the picture is scrambled; no real unit has
+    # that card, so use one that GRUB leaves to the firmware.
+    graphics = ["-vga", "none", "-device", "virtio-vga"] if a.safe and a.firmware != "bios" else ["-vga", "std"]
     cmd = [
         "qemu-system-x86_64",
         "-machine", "q35,smm=on" if a.firmware == "uefi-secure" else "q35",
         "-accel", "kvm" if kvm else "tcg", "-cpu", "host" if kvm else "max",
         "-smp", "2", "-m", a.memory,
-        "-display", "none", "-vga", "std",
+        "-display", "none", *graphics,
         "-serial", f"file:{serial_log}",
         "-monitor", f"unix:{mon},server,nowait",
         "-nic", "user,model=e1000",
