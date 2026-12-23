@@ -14,6 +14,8 @@ Inside the image, pulse-selftest.service (VM only) calls the backend API and pri
 Needs: qemu-system-x86_64, and for UEFI the ovmf package. Uses KVM when /dev/kvm is usable.
 """
 import argparse
+import base64
+import collections
 import os
 import shutil
 import socket
@@ -57,6 +59,8 @@ def dashboard_visible(sock_path, out):
     pixels = data.split(b"\n", 3)[3]  # after "P6", the size and "255"
     want = (0x0c, 0x0f, 0x13)  # --bg in ui/style.css
     sample = [pixels[i:i + 3] for i in range(0, len(pixels) - 2, 3 * 101)]
+    size, common = data.split(b"\n", 3)[1].decode(), collections.Counter(p.hex() for p in sample).most_common(6)
+    print(f"screen {size}, most common colours {common}", flush=True)
     near = sum(all(abs(a - b) <= 5 for a, b in zip(p, want)) and any(p) for p in sample)
     print(f"dashboard background covers {100 * near // max(1, len(sample))}% of the screen", flush=True)
     return near > len(sample) * 0.15
@@ -151,6 +155,8 @@ def main():
             result, line = "FAIL", "the normal entry was booted instead of safe graphics mode"
         if result == "PASS" and not dashboard_visible(mon, out):
             result, line = "FAIL", "the dashboard runs but is not visible on the screen"
+            with open(f"{out}/screen-final.png", "rb") as f:  # readable from the log: base64 -d
+                print("screenshot:", base64.b64encode(f.read()).decode(), flush=True)
         if result == "PASS":
             # The console shortcuts: the VM says which one it waits for, we press it.
             vt, end = "", time.time() + 180

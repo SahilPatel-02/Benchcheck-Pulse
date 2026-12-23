@@ -76,6 +76,10 @@ if [ $ok -lt 5 ]; then
   { ls -l /dev/fb* /dev/dri; cat /proc/fb; dmesg | grep -i "fb\|vesa\|drm" | tail -n 15; tail -n 30 /tmp/pulse-xorg.log; } > "$OUT" 2>&1
 fi
 
+if grep -qw nomodeset /proc/cmdline; then  # which basic display safe mode ended up on
+  { cat /proc/fb; dmesg | grep -i "efifb\|vesafb\|simple-frame"; grep -i "fbdev\|vesa(0)\|depth" /tmp/pulse-xorg.log | tail -n 25; } > "$OUT" 2>&1
+fi
+
 check ports  /api/ports  '"ports"'
 check doctor /api/doctor '"checks"'
 
