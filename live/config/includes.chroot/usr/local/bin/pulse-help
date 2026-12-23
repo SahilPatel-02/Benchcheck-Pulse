@@ -6,5 +6,5 @@ cat <<'HELP'
   fix-screen   restart the dashboard        fix-sound   restart the sound system
   save-log     save a support log to the pen drive (LOGS folder)
   help-pulse   show this list again
-  back         return to the dashboard (or press Ctrl+Alt+F1)
+  back         return to the dashboard (or press Ctrl+Alt+C)
 HELP

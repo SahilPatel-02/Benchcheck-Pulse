@@ -5,7 +5,7 @@ Technicians only need the dashboard. This layer sits on top of it for whoever so
 | Open it with | What you get |
 |---|---|
 | **Ctrl+Alt+T**, or tap the Pulse logo five times | **Troubleshoot** screen: problems first, each with what to do |
-| **Ctrl+Alt+C** (or Ctrl+Alt+F2, on some laptops Ctrl+Alt+Fn+F2) | **Console**: a text screen for typing commands. No login |
+| **Ctrl+Alt+C** (or Ctrl+Alt+F2, on some laptops Ctrl+Alt+Fn+F2) | **Console**: a text screen for typing commands. No login. Press Ctrl+Alt+C again, or type `back`, to return. Works even if the dashboard is frozen |
 
 The shortcuts do not work while the keyboard test is open, because that test captures every key.
 

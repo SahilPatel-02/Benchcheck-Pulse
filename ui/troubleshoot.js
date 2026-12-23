@@ -1,6 +1,6 @@
 // The troubleshooting layer, kept out of the technicians' way:
 //   Ctrl+Alt+T            opens it (or tap the Pulse logo five times on a tablet)
-//   Ctrl+Alt+C            opens the text console directly (type "back" there to return)
+//   Ctrl+Alt+C            switches to the text console and back (backend/hotkeys.py)
 'use strict';
 
 const openConsole = () => api('/api/console', { method: 'POST' }).catch(() => {});
@@ -54,7 +54,7 @@ TESTS.troubleshoot = () => {
 addEventListener('keydown', (e) => {
   if (!e.ctrlKey || !e.altKey) return;
   if (e.code === 'KeyT') { e.preventDefault(); TESTS.troubleshoot(); }
-  if (e.code === 'KeyC') { e.preventDefault(); openConsole(); }
+  if (e.code === 'KeyC') e.preventDefault();               // handled by backend/hotkeys.py, even if this page hangs
 });
 let logoTaps = [];
 $('.brand').addEventListener('click', () => {

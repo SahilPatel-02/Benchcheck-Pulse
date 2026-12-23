@@ -10,7 +10,7 @@ from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
-from . import doctor, jobs, labels, profiles, report
+from . import doctor, hotkeys, jobs, labels, profiles, report
 from .probes import (audio, battery, cpu_stress, disk_tests, input_events, leds, memtest,  # noqa: F401
                      ports, radios, storage, sysinfo)
 
@@ -25,6 +25,7 @@ _cache = {}
 def _start():
     global _ports
     _ports = ports.Tracker()
+    hotkeys.start()
 
 
 def _system():

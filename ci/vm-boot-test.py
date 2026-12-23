@@ -39,8 +39,8 @@ def monitor(sock_path, command):
             s.sendall((command + "\n").encode())
             time.sleep(0.3)
             s.recv(4096)
-    except OSError:
-        pass
+    except OSError as e:
+        print(f"monitor: '{command}' not sent: {e}", flush=True)
 
 
 def main():
