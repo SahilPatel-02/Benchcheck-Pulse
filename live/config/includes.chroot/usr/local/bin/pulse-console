@@ -1,0 +1,10 @@
+#!/bin/bash
+# The troubleshooting console (Ctrl+Alt+C in the dashboard, or Ctrl+Alt+F2).
+# Type  help-pulse  for the list of commands and  back  to return to the dashboard.
+clear
+echo "Pulse technician console"
+echo
+/usr/local/bin/pulse-help
+bash --rcfile /etc/pulse-console.bashrc -i
+# The shell was closed with "exit" or "back": show the dashboard again. systemd starts a new console.
+chvt 1

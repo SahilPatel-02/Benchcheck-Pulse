@@ -99,7 +99,9 @@ def list_disks():
         return []
     skip = live_medium_disk()
     return [d for d in devs if d.get("type") == "disk" and d["name"] != skip
-            and not d["name"].startswith(("loop", "zram", "sr", "ram", "nbd"))]
+            and not d["name"].startswith(("loop", "zram", "sr", "ram", "nbd", "fd"))
+            and not (d.get("tran") == "usb" and d.get("rm") in (True, "1"))  # test sticks and memory cards
+            and int(d.get("size") or 0) > 0]
 
 
 def kernel_io_errors(dmesg_text: str, name: str) -> list:
@@ -159,7 +161,19 @@ def controllers():
             if re.search(r"SATA|RAID|Non-Volatile|NVM Express|Volume Management|SAS|Mass storage", ln, re.I)]
 
 
-def no_drive_hint(ctrls: list) -> str:
+HIDDEN_HINT = ("The drive is there, but a BIOS setting hides it. Restart, press F2 (Dell) for the BIOS, "
+               "change \"SATA/NVMe Operation\" from RAID On to AHCI/NVMe, apply, and start Pulse again. "
+               "A Windows installation on the unit may not boot after this change, so do it on units being wiped.")
+
+
+def hidden_by_bios(dmesg_text: str) -> bool:
+    """The kernel says so itself when Intel RST RAID mode hides NVMe drives."""
+    return bool(re.search(r"remapped NVMe|Switch your BIOS from RAID to AHCI", dmesg_text))
+
+
+def no_drive_hint(ctrls: list, dmesg_text: str = "") -> str:
+    if hidden_by_bios(dmesg_text):
+        return HIDDEN_HINT
     text = " ".join(ctrls)
     if re.search(r"RAID|Volume Management|VMD|RST", text, re.I):
         return ("The storage controller is in RAID / Intel RST / VMD mode, which hides the drive from Linux. "
@@ -179,5 +193,6 @@ def collect():
     if not drives:
         ctrls = controllers()
         out["controllers"] = ctrls
-        out["hint"] = no_drive_hint(ctrls)
+        out["hint"] = no_drive_hint(ctrls, dmesg_text or "")
+        out["hidden"] = out["hint"] == HIDDEN_HINT or bool(re.search(r"RAID|Volume Management|VMD|RST", " ".join(ctrls), re.I))
     return out

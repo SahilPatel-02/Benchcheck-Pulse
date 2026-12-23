@@ -11,7 +11,7 @@ TESTS.system = () => {
     ['BIOS', `${d.bios_vendor} ${d.bios_version} (${d.bios_date})`], ['Chassis', d.chassis_name],
     ['CPU', `${s.cpu.model} · ${s.cpu.threads} threads`],
     ['Memory', h('div', {}, `${s.memory.installed_gb || s.memory.total_gb} GB installed (${s.memory.total_gb} GB usable)`, ...s.memory.modules.map((m) => h('div', { class: 'small muted' }, `${m.slot}: ${m.size} ${m.type} ${m.speed} ${m.manufacturer} ${m.part}`)))],
-    ['Graphics', s.gpu.join(', ')], ['Displays', s.displays.map((x) => `${x.connector} ${x.resolution}`).join(', ')],
+    ['Graphics', s.gpu.join(', ')], ['Displays', s.displays.map((x) => `${/^(eDP|LVDS|DSI)/.test(x.connector) ? 'Built-in screen' : x.connector.replace(/(-[A-Z])?-\d+$/, '')} ${x.resolution}`).join(', ')],
   ]);
   const ref = openModal({ title: 'System', body: h('div', {}, info) });
   return ref;
@@ -69,7 +69,7 @@ TESTS.battery = () => {
     body.replaceChildren(
       h('p', { class: 'muted' }, 'Health = full-charge capacity ÷ design capacity. 80% or more is good, 60–80% is worn, under 60% should be replaced. To check charging, unplug and replug AC and watch the status change.'),
       h('p', {}, 'AC adapter: ', h('b', { class: b.ac_online ? 'good' : 'warnc' }, b.ac_online === null ? 'unknown' : b.ac_online ? 'connected' : 'not connected')),
-      ...(b.packs.length ? b.packs.map((p) => h('div', { class: 'section' }, h('h4', {}, p.name), kv([
+      ...(b.packs.length ? b.packs.map((p) => h('div', { class: 'section' }, h('h4', {}, batteryName(b.packs.indexOf(p), b.packs.length)), kv([
         ['Health', h('b', { class: { good: 'good', warn: 'warnc', bad: 'bad' }[p.verdict] || '' }, `${p.health_pct ?? '?'}%`)],
         ['Capacity (full / design)', `${p.full ?? '?'} / ${p.design ?? '?'} ${p.unit}`],
         ['Charge', `${p.charge_pct ?? '?'}% (${p.now ?? '?'} ${p.unit})`], ['Status', p.status],
@@ -80,7 +80,7 @@ TESTS.battery = () => {
   draw();
   const t = setInterval(async () => { S.summary.battery = await api('/api/battery'); draw(); }, 3000);
   const ref = openModal({ title: 'Battery', body, onClose: () => clearInterval(t) });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('battery', () => S.summary.battery.packs.map((p) => `${p.name} ${p.health_pct ?? '?'}%`).join(', '), ref)));
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('battery', () => S.summary.battery.packs.map((p, i, a) => `${batteryName(i, a.length)} ${p.health_pct ?? '?'}%`).join(', '), ref)));
 };
 
 // Live-updating modal: draw() is called now and every second until the modal closes.
@@ -120,7 +120,7 @@ function storageSummary() {
     const vs = [d.verdict];
     const k = DISK_KEYS(d.device);
     const st = S.jobs[k.selftest]?.result, sc = S.jobs[k.scan]?.result;
-    let line = `${d.device} SMART ${d.verdict}`;
+    let line = `${driveName(d, (S.storage?.drives || []).indexOf(d))}: ${({ good: 'healthy', warn: 'check', bad: 'FAILING', unknown: 'health unknown' })[d.verdict] || d.verdict}`;
     if (st && !st.error && st.verdict !== 'unknown') { vs.push(st.verdict); line += `, self-test ${st.verdict}`; }
     if (sc && sc.complete) { vs.push(sc.verdict); line += `, ${sc.mode} scan ${sc.bad_count} bad / ${sc.slow_count} slow`; }
     for (const v of vs) if (order[v] > order[worst]) worst = v;
@@ -146,11 +146,11 @@ TESTS.storage = () => {
     ...ds.map((d) => {
       const k = DISK_KEYS(d.device);
       const busy = [k.selftest, k.scan].some((x) => S.jobs[x]?.status === 'running');
-      return h('div', { class: 'section' }, h('h4', {}, `/dev/${d.device}`), kv([
+      return h('div', { class: 'section' }, h('h4', {}, driveName(d, ds.indexOf(d))), kv([
         ['Verdict', h('b', { class: vClass(d.verdict) }, ({ good: 'HEALTHY', warn: 'CHECK', bad: 'FAILING', unknown: 'UNKNOWN' })[d.verdict])],
         d.reasons?.length && ['Why', h('ul', { class: 'guide' }, d.reasons.map((r) => h('li', {}, r)))],
-        d.kernel_errors?.length && ['Kernel log', h('pre', { class: 'out' }, d.kernel_errors.join('\n'))],
-        ['Model', d.model], ['Serial', d.serial], ['Size', d.size], ['Interface', d.transport], ['Firmware', d.firmware],
+        d.kernel_errors?.length && ['Read errors', `The system reported ${d.kernel_errors.length} error(s) while reading this drive. Details are in Troubleshoot (Ctrl+Alt+T).`],
+        ['Model', d.model], ['Serial', d.serial], ['Size', d.size], ['Type', driveType(d)], ['Firmware', d.firmware],
         ['SMART overall', d.smart_passed === true ? 'PASSED' : d.smart_passed === false ? 'FAILED' : 'n/a'],
         ['Power-on hours', d.power_on_hours], ['Power cycles', d.power_cycles], ['Temperature', d.temperature_c != null ? `${d.temperature_c} °C` : null],
         d.reallocated != null && ['Reallocated sectors', d.reallocated], d.pending != null && ['Pending sectors', d.pending],
@@ -258,51 +258,57 @@ function parseLayout(layout) {
   return { w: wmax, h: layout.rows.length * 1.1, keys };
 }
 
+// Readable names for keys that are not drawn on the board (Fn combinations, side buttons).
+const KEY_NAMES = {
+  VOLUMEUP: 'Volume up', VOLUMEDOWN: 'Volume down', MUTE: 'Mute', MICMUTE: 'Microphone mute', BRIGHTNESSUP: 'Brightness up',
+  BRIGHTNESSDOWN: 'Brightness down', KBDILLUMUP: 'Keyboard light up', KBDILLUMDOWN: 'Keyboard light down', KBDILLUMTOGGLE: 'Keyboard light',
+  SWITCHVIDEOMODE: 'Display switch', WLAN: 'Wi-Fi', RFKILL: 'Airplane mode', POWER: 'Power button', SLEEP: 'Sleep', FN: 'Fn',
+  TOUCHPAD_TOGGLE: 'Touchpad on/off', CALC: 'Calculator', PLAYPAUSE: 'Play / pause', PREVIOUSSONG: 'Previous track', NEXTSONG: 'Next track',
+  PROG1: 'Maker key 1', PROG2: 'Maker key 2', '102ND': 'Extra < > key',
+};
+const keyName = (code) => {
+  const k = code.replace(/^(KEY|BTN)_/, '');
+  if (KEY_NAMES[k]) return KEY_NAMES[k];
+  if (/^(CODE_|\d+$)/.test(k)) return 'Special key';
+  return k.charAt(0) + k.slice(1).toLowerCase().replace(/_/g, ' ');
+};
+
 TESTS.keyboard = async () => {
   let layout;
   try { layout = await (await fetch(`layouts/${S.profile.keyboard_layout || 'full-us'}.json`)).json(); }
   catch (_) { layout = await (await fetch('layouts/laptop-us.json')).json(); }
   const lay = parseLayout(layout);
-  const keyEls = {}, keyGroup = {}, tested = new Set(), others = new Map();
-  const need = { numpad: false, media: false, intl: false };      // groups that count as required
-  const isRequired = (code) => !keyGroup[code] || need[keyGroup[code]];
-  const requiredCodes = () => Object.keys(keyEls).filter(isRequired);
-  const progress = h('span', { class: 'muted' });
+  const keyEls = {}, tested = new Set(), others = new Set();
+  const progress = h('b', { class: 'kbcount' });
+  const bar = h('i');
   const othersEl = h('div', { class: 'others' });
-  const scanEl = h('div', { class: 'small muted' });
-  const devEl = h('div', { class: 'small muted' });
+  const note = h('div', { class: 'statusline muted' });
   // One key unit is as wide as the screen allows (limited by height too), so the keyboard fills the window.
   const kb = h('div', { class: 'kb' });
   const place = () => {
-    const availW = Math.max(300, (kb.parentElement ? kb.parentElement.clientWidth : innerWidth) - 8), availH = Math.max(200, innerHeight * 0.58);
+    const availW = Math.max(300, (kb.parentElement ? kb.parentElement.clientWidth : innerWidth) - 8), availH = Math.max(200, innerHeight * 0.62);
     const u = Math.floor(Math.min(availW / lay.w, availH / lay.h));
     kb.style.width = `${Math.round(lay.w * u)}px`; kb.style.height = `${Math.round(lay.h * u)}px`;
     kb.style.setProperty('--u', u + 'px');
   };
   for (const k of lay.keys) {
-    const el = h('div', { class: 'key' + (k.group ? ' g-' + k.group : '') + (k.label.length > 3 ? ' long' : ''),
+    const el = h('div', { class: 'key' + (k.label.length > 3 ? ' long' : ''),
       style: `left:calc(var(--u) * ${k.x});top:calc(var(--u) * ${k.y});width:calc(var(--u) * ${k.w} - 5px);height:calc(var(--u) * ${k.h} - 5px)` }, k.label);
-    keyEls[k.code] = el; keyGroup[k.code] = k.group;
+    keyEls[k.code] = el;
     kb.append(el);
   }
   addEventListener('resize', place);
-  const toggles = h('div', { class: 'chips' });
-  const drawToggles = () => toggles.replaceChildren(...[['numpad', 'Number pad'], ['media', 'Media / Fn keys'], ['intl', 'Extra "< >" key']].filter(([g]) => lay.keys.some((k) => k.group === g)).map(([g, label]) =>
-    h('button', { class: need[g] ? 'on' : '', onclick: () => { need[g] = !need[g]; drawToggles(); upd(); } }, `${need[g] ? '✓ Must work: ' : 'Optional: '}${label}`)));
-  drawToggles();
+  const total = lay.keys.length;
   const upd = () => {
-    const req = requiredCodes();
-    const done = req.filter((c) => tested.has(c)).length, bonus = [...tested].filter((c) => keyEls[c] && !isRequired(c)).length;
-    progress.textContent = `${done} / ${req.length} keys` + (bonus ? ` (+${bonus} optional)` : '');
-    Object.entries(keyEls).forEach(([c, el]) => el.classList.toggle('opt', !isRequired(c)));
+    const done = [...tested].filter((c) => keyEls[c]).length;
+    progress.textContent = `${done} of ${total} keys work`;
+    bar.style.width = `${done / total * 100}%`;
   };
   upd();
   let escTimes = [];
   const ws = new WebSocket(`ws://${location.host}/ws/keyboard`);
   ws.onmessage = (m) => {
     const ev = JSON.parse(m.data);
-    if (ev.t === 'devices') { devEl.textContent = 'Listening to: ' + ev.devices.join(', '); return; }
-    if (ev.t === 'scan') { scanEl.textContent = `Last scancode ${ev.scan} (${ev.dev})`; return; }
     if (ev.t !== 'key') return;
     if (ev.key === 'KEY_ESC' && ev.v === 1) {              // Esc 3x quickly closes (no touch/mouse needed)
       const now = Date.now(); escTimes = escTimes.filter((t) => now - t < 1500).concat(now);
@@ -312,23 +318,22 @@ TESTS.keyboard = async () => {
     if (el) {
       if (ev.v === 1) { el.classList.add('down'); tested.add(ev.key); }
       else if (ev.v === 0) { el.classList.remove('down'); el.classList.add('ok'); }
-    } else if (ev.v === 1) {
-      others.set(ev.key, (others.get(ev.key) || 0) + 1);
-      othersEl.replaceChildren(h('b', {}, 'Other keys / buttons: '), ...[...others.keys()].map((k) => h('span', {}, k.replace(/^KEY_|^BTN_/, ''))));
+    } else if (ev.v === 1 && !ev.key.startsWith('BTN_')) {
+      others.add(keyName(ev.key));
+      othersEl.replaceChildren(h('b', {}, 'Extra keys that also work: '), ...[...others].map((k) => h('span', {}, k)));
     }
     upd();
   };
-  ws.onerror = () => { devEl.textContent = 'Could not connect to the key reader.'; };
+  ws.onerror = () => { note.className = 'statusline bad'; note.textContent = 'The keyboard cannot be read. Open Troubleshoot (Ctrl+Alt+T).'; };
   const body = h('div', {},
-    h('p', { class: 'muted' }, 'Press every key. Keys turn blue while held and green once released. A key that stays blue is stuck. Fn combinations (brightness, volume, etc.) appear under “Other keys”. Press Esc three times quickly to close. Keys are captured, so shortcuts cannot close the app.'),
-    toggles, kb, othersEl, scanEl, devEl);
+    h('p', { class: 'muted' }, 'Press every key. Blue = held down, green = works. A key that stays blue is stuck. Press Esc three times quickly to close.'),
+    h('div', { class: 'kbprog' }, progress, h('div', { class: 'meter2' }, bar)), kb, othersEl, note);
   const ref = openModal({ title: 'Keyboard test', body, full: true, onClose: () => { ws.close(); removeEventListener('resize', place); } });
   requestAnimationFrame(place);
   ref.el.append(h('div', { class: 'mf' }, verdictButtons('keyboard', () => {
-    const req = requiredCodes();
-    const missing = req.filter((k) => !tested.has(k)).map((k) => k.replace('KEY_', ''));
-    return `${req.length - missing.length}/${req.length} keys` + (missing.length && missing.length < 15 ? ` · untested: ${missing.join(' ')}` : '');
-  }, ref, [progress, h('button', { onclick: () => { tested.clear(); others.clear(); othersEl.replaceChildren(); Object.values(keyEls).forEach((e) => e.classList.remove('ok', 'down')); upd(); } }, 'Reset')])));
+    const missing = lay.keys.filter((k) => !tested.has(k.code)).map((k) => k.label);
+    return `${total - missing.length} of ${total} keys work` + (missing.length && missing.length < 15 ? ` · not pressed: ${missing.join(' ')}` : '');
+  }, ref, [h('button', { onclick: () => { tested.clear(); others.clear(); othersEl.replaceChildren(); Object.values(keyEls).forEach((e) => e.classList.remove('ok', 'down')); upd(); } }, 'Start again')])));
 };
 
 // ---------------- Keyboard backlight ----------------
@@ -482,18 +487,20 @@ TESTS.camera = async () => {
       stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: id }, width: { ideal: 1920 } } });
       video.srcObject = stream;
       const s = stream.getVideoTracks()[0].getSettings();
-      info.textContent = `Showing ${cams.find((c) => c.deviceId === id)?.label || id} at ${s.width}×${s.height}`;
+      const at = cams.findIndex((c) => c.deviceId === id);
+      info.textContent = `Showing ${camName(cams[at], at)} at ${s.width}×${s.height}`;
     } catch (e) { info.textContent = 'Camera failed to start: ' + e.message; }
   };
+  const camName = (c, n) => (c?.label || '').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/i, '').replace(/_/g, ' ') || `Camera ${n + 1}`;
   const ref = openModal({ title: 'Camera test', body: h('div', {}, info, list, video), onClose: stop });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('camera', () => `${cams.length} camera(s): ${cams.map((c) => c.label).join(', ')}`, ref)));
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('camera', () => `${cams.length} camera(s): ${cams.map(camName).join(', ')}`, ref)));
   try {
     const tmp = await navigator.mediaDevices.getUserMedia({ video: true });  // unlocks device labels
     tmp.getTracks().forEach((t) => t.stop());
   } catch (_) {}
   cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
   if (!cams.length) { info.textContent = 'No camera detected.'; return; }
-  cams.forEach((c, n) => list.append(h('button', { onclick: () => start(c.deviceId) }, c.label || `Camera ${n + 1}`)));
+  cams.forEach((c, n) => list.append(h('button', { onclick: () => start(c.deviceId) }, camName(c, n))));
   start(cams[0].deviceId);
 };
 
@@ -591,63 +598,83 @@ TESTS.audio = () => {
 };
 
 // ---------------- Ports ----------------
+const PORT_ICONS = {
+  usb: '<path d="M12 3v14M12 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM8 7l4-4 4 4M7 10v3l5 3M17 9v3l-5 3"/>',
+  usbc: '<rect x="3" y="8" width="18" height="8" rx="4"/><path d="M7 12h10"/>',
+  ethernet: '<path d="M4 4h16v13h-4v3H8v-3H4zM8 8v3M11 8v3M13 8v3M16 8v3"/>',
+  video: '<path d="M3 8h18v5l-3 4H6l-3-4zM7 11h10"/>',
+  sd: '<path d="M7 3h10a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V7zM10 6v3M13 6v3"/>',
+  jack: '<path d="M4 15v-3a8 8 0 0 1 16 0v3M4 15h3v5H5a1 1 0 0 1-1-1zM20 15h-3v5h2a1 1 0 0 0 1-1z"/>',
+  smartcard: '<rect x="3" y="6" width="18" height="12" rx="2"/><rect x="6" y="10" width="5" height="4"/>',
+  serial: '<path d="M3 8h18l-2 8H5zM8 11h.01M12 11h.01M16 11h.01M10 13.5h.01M14 13.5h.01"/>',
+};
 TESTS.ports = () => {
-  const usbEl = h('div'), ethEl = h('div'), dispEl = h('div');
-  let state = { seen: [], ports_tested: [] };
-  const draw = async () => {
-    try { state = await api('/api/usb'); } catch (_) { return; }
-    usbEl.replaceChildren(state.seen.length
-      ? kv(state.seen.map((s) => [`Port ${s.port}`, `${s.speed} · ${s.manufacturer} ${s.product} (${s.time})`]))
-      : h('p', { class: 'muted' }, 'Nothing plugged in yet.'));
+  const manual = new Set();
+  let data = { ports: [] }, alive = true;
+  const grid = h('div', { class: 'portgrid' });
+  const head = h('div', { class: 'kbprog' });
+  const warn = h('div');
+  const isOk = (p) => p.ok || manual.has(p.id);
+  const draw = () => {
+    const ok = data.ports.filter(isOk).length;
+    head.replaceChildren(h('b', { class: 'kbcount' }, `${ok} of ${data.ports.length} ports work`),
+      h('div', { class: 'meter2' }, h('i', { style: `width:${data.ports.length ? ok / data.ports.length * 100 : 0}%` })));
+    warn.replaceChildren(data.uncertain && data.ports.length ? h('p', { class: 'warnc small' }, 'This unit does not say which USB ports are on the outside, so the list may include an internal one.') : '');
+    grid.replaceChildren(...data.ports.map((p) => h('div', { class: 'port' + (isOk(p) ? ' ok' : '') + (p.manual ? ' manual' : ''), 'data-id': p.id,
+      onclick: p.manual ? () => { manual.has(p.id) ? manual.delete(p.id) : manual.add(p.id); draw(); } : null },
+      h('span', { class: 'ico', html: `<svg viewBox="0 0 24 24" aria-hidden="true">${PORT_ICONS[p.kind] || PORT_ICONS.usb}</svg>` }),
+      h('div', {}, h('div', { class: 'pname' }, p.name), h('div', { class: 'pdetail' }, p.detail)),
+      h('span', { class: 'state' }, isOk(p) ? '✓ Works' : p.manual ? 'Tap when OK' : 'Waiting'))));
   };
-  const drawSlow = async () => {
-    try {
-      const e = await api('/api/radios/ethernet');
-      ethEl.replaceChildren(e.ports.length ? kv(e.ports.map((p) => [p.name, h('span', { class: p.link ? 'good' : 'muted' }, p.link ? `Link up ${p.speed_mbps} Mb/s` : 'No link: plug in a live network cable')]))
-        : h('p', { class: 'muted' }, 'No wired network port detected.'));
-      const ds = await api('/api/displays');
-      dispEl.replaceChildren(h('p', {}, ds.map((d) => `${d.connector}: ${d.resolution}`).join(' · ') || 'None'));
-    } catch (_) {}
-  };
-  draw(); drawSlow();
-  const t1 = setInterval(draw, 1000), t2 = setInterval(drawSlow, 4000);
+  const load = async () => { try { data = await api('/api/ports'); } catch (_) { return; } if (alive) draw(); };
+  load();
+  const timer = setInterval(load, 1200);
   const body = h('div', {},
-    h('div', { class: 'section' }, h('h4', {}, 'USB'), h('p', { class: 'muted' }, 'Plug a USB stick (a USB 3 stick shows the port speed best) into each port in turn, including any on a docked keyboard. Every port where it is detected is listed below.'), usbEl,
-      h('button', { onclick: async () => { await api('/api/usb/reset', { method: 'POST' }); draw(); } }, 'Clear list')),
-    h('div', { class: 'section' }, h('h4', {}, 'Ethernet'), ethEl),
-    h('div', { class: 'section' }, h('h4', {}, 'Video out (HDMI / VGA)'), h('p', { class: 'muted small' }, 'Connect an external monitor: a new connected output appears here.'), dispEl),
-    h('p', { class: 'small muted' }, 'Serial port, SD reader, smart card and docking connector: check by hand as needed.'));
-  const ref = openModal({ title: 'Ports test', body, onClose: () => { clearInterval(t1); clearInterval(t2); } });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('ports', () => `USB ports OK: ${state.ports_tested.join(', ') || 'none'}`, ref)));
+    h('p', { class: 'muted' }, 'Plug something into each port. A port turns green when it works and stays green after you unplug. Use a USB 3 stick to see the fast speed. Move it from port to port.'),
+    head, warn, grid);
+  const ref = openModal({ title: 'Ports test', body, onClose: () => { alive = false; clearInterval(timer); } });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('ports', () => {
+    const missing = data.ports.filter((p) => !isOk(p)).map((p) => p.name);
+    return `${data.ports.length - missing.length} of ${data.ports.length} work` + (missing.length ? ` · not tested: ${missing.join(', ')}` : '');
+  }, ref, [h('button', { onclick: async () => { manual.clear(); await api('/api/ports/reset', { method: 'POST' }); load(); } }, 'Start again')])));
 };
 
-// ---------------- Radios ----------------
+// ---------------- Wireless ----------------
+const bars = (dbm) => (dbm == null ? '' : dbm > -55 ? 'strong' : dbm > -70 ? 'good signal' : 'weak');
 TESTS.radios = () => {
   const results = {};
-  const section = (key, title, desc, fmt) => {
-    const out = h('div');
-    const btn = h('button', { class: 'primary', onclick: async () => {
-      btn.disabled = true; out.replaceChildren(h('p', { class: 'muted' }, 'Running… (up to 30 s)'));
-      try { const r = await api(`/api/radios/${key}`); results[key] = r; out.replaceChildren(fmt(r)); }
-      catch (e) { out.replaceChildren(h('p', { class: 'bad' }, e.message)); }
-      btn.disabled = false;
-    } }, `Test ${title}`);
-    return h('div', { class: 'section' }, h('h4', {}, title), h('p', { class: 'muted small' }, desc), btn, out);
+  let alive = true;
+  const radio = (key, title, fmt) => {
+    const state = h('span', { class: 'state' }), out = h('div', { class: 'rbody' });
+    const card = h('div', { class: 'radio' }, h('div', { class: 'cardhead' }, h('h4', {}, title), state), out);
+    const run = async () => {
+      card.className = 'radio busy'; state.textContent = 'Checking…'; out.replaceChildren(h('p', { class: 'muted' }, 'Up to 30 seconds'));
+      let r;
+      try { r = await api(`/api/radios/${key}`); } catch (e) { r = { ok: false, error: 'The check did not run.' }; }
+      if (!alive) return;
+      results[key] = r;
+      const absent = !r.ok && /no .*(detected|found|data)/i.test(r.error || '');
+      card.className = 'radio ' + (r.ok ? 'ok' : absent ? 'absent' : 'bad');
+      state.textContent = r.ok ? '✓ Works' : absent ? 'Not found' : 'Problem';
+      out.replaceChildren(r.ok ? fmt(r) : h('p', { class: 'muted' }, absent ? 'None detected. Fine if this unit does not have it.' : r.error || 'Failed'),
+        h('button', { class: 'ghost', onclick: run }, 'Check again'));
+    };
+    run();
+    return card;
   };
-  const okLine = (r, text) => h('p', { class: r.ok ? 'good' : 'bad' }, r.ok ? text : (r.error || 'Failed'));
+  const list = (rows) => h('ul', { class: 'rlist' }, rows.map(([a, b]) => h('li', {}, h('span', {}, a), h('span', { class: 'muted' }, b))));
   const body = h('div', {},
-    S.summary.rfkill.some((r) => r.hard_blocked) ? h('p', { class: 'bad' }, 'A radio is HARD-blocked: turn on the wireless switch or check BIOS settings.') : null,
-    section('wifi', 'Wi-Fi', 'Scans for nearby networks.', (r) => h('div', {}, okLine(r, `${r.count} networks seen on ${r.interface} (${r.driver})`),
-      r.networks?.length ? kv(r.networks.slice(0, 8).map((n) => [n.ssid, `${n.signal ?? '?'} dBm`])) : null)),
-    section('bluetooth', 'Bluetooth', 'Scans for 10 s. Have a phone with Bluetooth visible nearby.', (r) => h('div', {}, okLine(r, `${r.adapter}: ${r.count} devices found`),
-      r.devices?.length ? kv(r.devices.slice(0, 8).map((d) => [d.addr, d.name])) : null)),
-    section('wwan', 'LTE / WWAN', 'Detects the mobile broadband module and SIM.', (r) => h('div', {}, okLine(r, 'Modem detected'),
-      ...(r.modems || []).map((m) => kv([['Modem', `${m.manufacturer} ${m.model}`], ['Firmware', m.firmware], ['IMEI', m.imei], ['State', m.state], ['SIM', m.sim ? 'inserted' : 'none'], ['Signal', m.signal_pct != null ? `${m.signal_pct}%` : '—']])))),
-    section('gps', 'GPS', 'Looks for a GPS receiver. A position fix needs a view of the sky.', (r) => h('div', {}, okLine(r, `GPS on ${r.port} @ ${r.baud}: ${r.fix ? 'FIX' : 'no fix yet'} · ${r.satellites} satellites`),
-      r.note ? h('p', { class: 'muted small' }, r.note) : null, r.sample ? h('pre', { class: 'out' }, r.sample.join('\n')) : null)),
-  );
-  const ref = openModal({ title: 'Radios', body });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('radios', () => Object.entries(results).map(([k, r]) => `${k} ${r.ok ? 'OK' : 'FAIL'}`).join(' · '), ref)));
+    S.summary.rfkill.some((r) => r.hard_blocked) ? h('div', { class: 'card warnbox' }, 'Wireless is switched off by a switch or the BIOS. Turn it on, then check again.') : null,
+    h('div', { class: 'radiogrid' },
+      radio('wifi', 'Wi-Fi', (r) => h('div', {}, h('p', {}, `${r.count} networks found`), list((r.networks || []).slice(0, 4).map((n) => [n.ssid, bars(n.signal)])))),
+      radio('bluetooth', 'Bluetooth', (r) => h('div', {}, h('p', {}, r.count ? `${r.count} devices nearby` : 'Adapter works. No devices nearby.'),
+        list((r.devices || []).filter((d) => d.name && !/^[0-9A-F-]{17}$/i.test(d.name)).slice(0, 4).map((d) => [d.name, ''])))),
+      radio('wwan', 'Mobile data', (r) => h('div', {}, ...(r.modems || []).map((m) => list([['Modem', m.model || 'Found'], ['SIM card', m.sim ? 'Inserted' : 'None'],
+        ['IMEI', m.imei || '—'], ['Signal', m.signal_pct != null ? `${m.signal_pct}%` : '—']])))),
+      radio('gps', 'GPS', (r) => h('div', {}, h('p', {}, r.fix ? 'Position found' : 'Receiver works. A position needs a view of the sky.'), h('p', { class: 'muted' }, `${r.satellites} satellites`)))));
+  const ref = openModal({ title: 'Wireless test', body, onClose: () => { alive = false; } });
+  const label = { wifi: 'Wi-Fi', bluetooth: 'Bluetooth', wwan: 'Mobile data', gps: 'GPS' };
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('radios', () => Object.entries(results).map(([k, r]) => `${label[k]} ${r.ok ? 'works' : 'not working'}`).join(' · '), ref)));
 };
 
 // ---------------- Grade & save ----------------

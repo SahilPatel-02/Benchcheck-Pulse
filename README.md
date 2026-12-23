@@ -89,11 +89,11 @@ Tips:
 | Problem | Fix |
 |---|---|
 | Unit will not boot the stick | In the BIOS, disable **Secure Boot**, or enable **USB boot / Legacy (CSM)** on older CF-31/CF-53. |
-| Black screen or stuck after boot | Reboot and choose **"fail-safe mode"** in the stick's boot menu. The app also switches to software graphics by itself after two failed starts. |
+| Black screen or stuck after boot | Reboot and choose **"safe graphics mode"** in the stick's boot menu. The app also switches to software graphics by itself after two failed starts. |
 | Wi-Fi "hard blocked" | Turn on the unit's wireless switch, or check the BIOS wireless settings. |
 | LTE modem not found | Wait 30 s after boot and test again. Some modules are disabled in the BIOS. |
 | Report says "temporary memory" | The stick was written in Rufus ISO mode. Re-flash it in DD mode, or plug in a second USB stick and save again. |
-| Need a shell | Tap **Console** at the top of the dashboard, or press **Ctrl+Alt+F2**. On many laptops the F-keys are media keys, so press **Ctrl+Alt+Fn+F2**. Log in as `tech`, password `live` (`sudo` works). To return: **Ctrl+Alt+F1**, or type `sudo chvt 1`. |
+| Something is wrong | **Ctrl+Alt+T** opens Troubleshoot, **Ctrl+Alt+C** opens the console. See [docs/troubleshooting.md](docs/troubleshooting.md). |
 | Storage shows no drive | The BIOS probably has the drive controller in **RAID / Intel RST** mode: set it to **AHCI**. If the BIOS itself warned about the drive (SMART), the drive is failing. |
 
 ---

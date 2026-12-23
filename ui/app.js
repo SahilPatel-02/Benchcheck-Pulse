@@ -43,6 +43,9 @@ const ICONS = {                                      // simple 24x24 line icons
 };
 const icon = (key) => h('span', { class: 'ico', html: `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[key] || ''}</svg>` });
 const memoryLabel = (m) => `${m.installed_gb || m.total_gb} GB`;      // what is fitted, not what Linux can use
+const driveType = (d) => (/nvme/.test(d.device) ? 'NVMe SSD' : /mmcblk/.test(d.device) ? 'Built-in flash (eMMC)' : d.transport === 'sata' || d.transport === 'ata' ? 'SATA drive' : 'Drive');
+const driveName = (d, i) => `Drive ${i + 1} · ${driveType(d)}`;
+const batteryName = (i, n) => (n > 1 ? `Battery ${i + 1}` : 'Battery');
 const shortCpu = (m) => String(m || '').replace(/\((R|TM|tm|r)\)/g, '').replace(/\s*(CPU|Processor)\b/gi, '').replace(/\s*@.*$/, '').replace(/\s+/g, ' ').trim();
 // which detected input kind makes a tile "present"
 const TILE_DEVICE = { keyboard: 'keyboard', trackpad: 'touchpad', touch: 'touchscreen' };
@@ -151,11 +154,11 @@ function autoState(key) {
     case 'storage': {
       if (!S.storage) return { status: 'untested', lines: 'Reading drives…' };
       const ds = S.storage.drives;
-      if (!ds.length) return { status: 'warn', lines: 'No drive found. Tap to see why' };
+      if (!ds.length) return { status: 'warn', lines: S.storage.hidden ? 'Hidden by a BIOS setting. Tap to fix' : 'No drive found. Tap to see why' };
       const order = { bad: 3, warn: 2, unknown: 1, good: 0 };
       const worst = ds.reduce((a, d) => (order[d.verdict] > order[a] ? d.verdict : a), 'good');
       const busy = Object.entries(S.jobs).filter(([k, j]) => k.includes(':') && j.status === 'running')
-        .map(([k, j]) => `\n${k.split(':')[0] === 'scan' ? 'Scanning' : 'Testing'} ${j.target}: ${j.progress}%`).join('');
+        .map(([k, j]) => `\n${k.split(':')[0] === 'scan' ? 'Scanning' : 'Testing'} drive: ${j.progress}%`).join('');
       return { status: { good: 'pass', warn: 'warn', bad: 'fail', unknown: 'warn' }[worst],
         lines: ds.map((d) => `${/\d\s?(GB|TB)/i.test(d.model || '') ? '' : (d.size || '') + ' '}${d.model || d.device} · ${({ good: 'Healthy', warn: 'Check', bad: 'FAILING', unknown: 'Health unknown' })[d.verdict]}`.trim() + (d.verdict !== 'good' && (d.reasons?.[0] || d.error) ? `\n${d.reasons?.[0] || d.error}` : '')).join('\n') + busy };
     }
@@ -207,6 +210,7 @@ function renderHero() {
   ];
   const keys = GROUPS.flatMap(([, k]) => k).filter((k) => tileVisible(k) && !INFO_TILES.has(k));
   const done = keys.filter((k) => S.results[k]), failed = keys.filter((k) => S.results[k]?.status === 'fail');
+  const next = keys.find((k) => !S.results[k] && autoState(k).status !== 'na');     // the guided order
   const passed = done.filter((k) => S.results[k].status !== 'fail');
   const model = `${d.sys_vendor || ''} ${d.product_name || ''}`.trim();
   hero.replaceChildren(
@@ -214,7 +218,9 @@ function renderHero() {
     h('div', { class: 'specs' }, specs.map(([k, v]) => h('div', { class: 'spec' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v)))),
     h('div', { class: 'prog' }, h('div', { class: 'big' }, `${done.length}`, h('small', {}, ` of ${keys.length} checked`)),
       h('div', { class: 'meter2' }, h('i', { class: 'p', style: `width:${keys.length ? passed.length / keys.length * 100 : 0}%` }), h('i', { class: 'f', style: `width:${keys.length ? failed.length / keys.length * 100 : 0}%` })),
-      h('div', { class: 'sub' }, failed.length ? `${failed.length} failed` : done.length ? 'No failures so far' : 'Tap a tile to start')));
+next ? h('button', { class: 'primary next', onclick: () => TESTS[next]() }, `Next: ${TILE_LABELS[next]}`)
+        : h('button', { class: 'primary next', onclick: () => TESTS.grade() }, 'All checked: Grade & Save'),
+      failed.length ? h('div', { class: 'sub bad' }, `Failed: ${failed.map((k) => TILE_LABELS[k]).join(', ')}`) : null));
 }
 
 // Auto tiles also feed the report, unless the tech overrode them.
@@ -280,9 +286,10 @@ async function init() {
 $('#btn-rescan').onclick = async () => {
   S.summary.inputs = await api('/api/inputs');
   S.summary.battery = await api('/api/battery');
+  S.storage = null; renderTiles();                    // drives are read again too
+  try { S.storage = await api('/api/storage'); } catch (_) { S.storage = { drives: [] }; }
   renderTiles();
 };
-$('#btn-console').onclick = () => api('/api/console', { method: 'POST' }).catch(() => {});
 $('#btn-grade').onclick = () => TESTS.grade();
 $('#btn-off').onclick = () => { if (confirm('Shut down this unit?')) api('/api/power/poweroff', { method: 'POST' }); };
 $('#btn-reboot').onclick = () => { if (confirm('Reboot this unit?')) api('/api/power/reboot', { method: 'POST' }); };

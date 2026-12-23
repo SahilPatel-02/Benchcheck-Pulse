@@ -108,6 +108,10 @@ jobs:
       fail-fast: false
       matrix:
         firmware: [bios, uefi, uefi-secure]
+        mode: ['']
+        include:                       # the safe graphics entry of both boot menus
+          - {firmware: bios, mode: --safe}
+          - {firmware: uefi-secure, mode: --safe}
     steps:
       - uses: actions/checkout@v4
       - name: Enable KVM (hardware virtualization) so the VM runs at full speed
@@ -119,13 +123,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download "ci-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir dist
-      - name: Boot the image (${{ matrix.firmware }})
-        run: python3 ci/vm-boot-test.py dist/pulse.iso --firmware ${{ matrix.firmware }} --out vm-out
+      - name: Boot the image (${{ matrix.firmware }} ${{ matrix.mode }})
+        run: python3 ci/vm-boot-test.py dist/pulse.iso --firmware ${{ matrix.firmware }} ${{ matrix.mode }} --out vm-out
       - uses: actions/upload-artifact@v4
         if: always()
         continue-on-error: true      # small logs; a full quota must not fail the build
         with:
-          name: vm-boot-${{ matrix.firmware }}
+          name: vm-boot-${{ matrix.firmware }}${{ matrix.mode }}
           path: |
             vm-out/*/serial.log
             vm-out/*/result.txt

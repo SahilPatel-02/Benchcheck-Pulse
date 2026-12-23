@@ -162,3 +162,31 @@ input[type=text],select,textarea{font:inherit;color:var(--text);background:var(-
 .tag{margin-left:8px;font-size:11px;font-weight:500;color:var(--muted);border:1px solid var(--line);border-radius:20px;padding:1px 8px}
 .card.part label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
 .card.part input{padding:8px 10px;min-height:38px}
+
+/* progress line, ports, wireless, troubleshooting */
+.meter2{height:8px;border-radius:6px;background:var(--panel2);overflow:hidden;display:flex}
+.meter2 i{display:block;height:100%;background:var(--pass);transition:width .2s}
+.kbprog{display:flex;align-items:center;gap:16px;margin:6px 0 14px} .kbprog .meter2{flex:1}
+.kbcount{font-size:17px;white-space:nowrap}
+.hero .next{margin-top:10px;width:100%} .prog .sub.bad{margin-top:6px;color:#ff7a7a}
+.portgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px}
+.port{display:flex;align-items:center;gap:14px;background:var(--panel2);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
+.port>div{flex:1;min-width:0} .port.manual{cursor:pointer}
+.port .ico{flex:none;width:44px;height:44px;border-radius:12px;background:#0c0f13;display:flex;align-items:center;justify-content:center;color:#9fb0c6}
+.port .ico svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.pname{font-weight:600;font-size:16px} .pdetail{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.state{flex:none;font-size:13px;font-weight:600;color:var(--muted)}
+.port.ok{border-color:var(--pass);background:rgba(52,181,138,.1)} .port.ok .ico,.port.ok .state,.radio.ok .state{color:var(--pass)}
+.radiogrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(400px,1fr));gap:12px}
+.radio{background:var(--panel2);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;min-height:170px;display:flex;flex-direction:column}
+.radio .cardhead h4{font-size:16px;color:var(--text);text-transform:none;letter-spacing:0}
+.radio .rbody{flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:10px} .radio p{margin:0 0 6px}
+.radio .rbody button{align-self:flex-start}
+.radio.ok{border-color:var(--pass)} .radio.bad{border-color:var(--fail)} .radio.bad .state{color:var(--fail)}
+.rlist{list-style:none;margin:0;padding:0;font-size:14px} .rlist li{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-top:1px solid var(--line)}
+.checklist{display:grid;grid-template-columns:repeat(auto-fit,minmax(440px,1fr));gap:10px;margin:10px 0}
+.check{display:flex;gap:12px;align-items:flex-start;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.check .mark{flex:none;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;background:var(--pass);color:#06241a}
+.check.warn .mark{background:var(--warn);color:#2b1d02} .check.bad .mark{background:var(--fail);color:#2a0707}
+.check.warn{border-color:#5a4a1a} .check.bad{border-color:#7a3030}
+.ctext{flex:1;display:flex;flex-direction:column;font-size:14px} .ctext .fix{color:#f0d68a;margin-top:4px}

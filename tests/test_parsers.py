@@ -49,3 +49,8 @@ def test_nmea_fix_and_satellites():
 def test_installed_memory_is_the_sum_of_the_modules():
     from backend.probes.sysinfo import module_gb
     assert module_gb("8 GB") == 8 and module_gb("8192 MB") == 8 and module_gb("No Module Installed") == 0
+
+
+def test_graphics_name_without_codes():
+    from backend.probes.sysinfo import clean_gpu
+    assert clean_gpu("Intel Corporation UHD Graphics [8086:9bc4] (rev 05)") == "Intel UHD Graphics"

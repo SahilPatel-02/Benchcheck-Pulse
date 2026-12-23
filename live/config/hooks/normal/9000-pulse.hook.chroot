@@ -2,7 +2,7 @@
 # Runs inside the image while it is being built.
 set -e
 
-chmod 0755 /usr/local/bin/pulse-kiosk /usr/local/bin/pulse-selftest /usr/local/bin/pulse-audio
+chmod 0755 /usr/local/bin/pulse-console /usr/local/bin/pulse-help /usr/local/bin/pulse-check /usr/local/bin/pulse-kiosk /usr/local/bin/pulse-selftest /usr/local/bin/pulse-audio
 systemctl enable pulse.service
 systemctl enable pulse-audio.service
 # PipeWire normally starts per user; Pulse runs it as a system service instead.
@@ -10,14 +10,13 @@ systemctl --global mask pipewire.socket pipewire-pulse.socket pipewire.service p
 # The dashboard starts straight from systemd on the first console. No login step.
 systemctl enable pulse-kiosk.service
 systemctl mask getty@tty1.service
-# Text consoles for troubleshooting (Ctrl+Alt+F2 / F3, or the Console button): always running.
-systemctl enable getty@tty2.service getty@tty3.service
-cat > /etc/issue <<'ISSUE'
-Pulse technician console  (\l)
-Log in as  tech  with password  live  (sudo works).
-To go back to the dashboard: press Ctrl+Alt+F1, or type  sudo chvt 1
-
-ISSUE
+# Troubleshooting console on tty2 (Ctrl+Alt+C in the dashboard, or Ctrl+Alt+F2). Our own service,
+# so the live system's automatic-login setup cannot get in its way.
+systemctl mask getty@tty2.service
+systemctl enable pulse-console.service
+# The background SMART monitor fails on some drives and prints "[FAILED]" at boot. Pulse reads
+# the drives itself with smartctl, so the monitor is not needed.
+systemctl mask smartmontools.service smartd.service
 # Only runs inside a virtual machine (automated boot check), never on a real unit.
 systemctl enable pulse-selftest.service
 systemctl enable bluetooth.service || true

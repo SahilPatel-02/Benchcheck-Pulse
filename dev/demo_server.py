@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import uvicorn  # noqa: E402
 
 from backend import app as appmod  # noqa: E402
-from backend.probes import audio, battery, input_events, leds, radios, storage, sysinfo  # noqa: E402
+from backend.probes import audio, battery, input_events, leds, ports, radios, storage, sysinfo  # noqa: E402
 
 DEMO_SYSTEM = {
     "dmi": {"sys_vendor": "Dell Inc.", "product_name": "Precision 3551", "product_version": "", "product_serial": "8KTTA82",
@@ -44,6 +44,15 @@ leds.collect = lambda: {"screen": [], "keyboard": [{"name": "dell::kbd_backlight
 radios.rfkill = lambda: []
 radios.wifi_interfaces = lambda: ["wlp60s0"]
 audio.list_devices = lambda: DEMO_AUDIO
+DEMO_PORTS = [("usb:1", "usb", "USB port 1", True, "Ultra Fit · USB 3.x 5 Gbps"), ("usb:2", "usb", "USB port 2", False, "USB 3 (fast): plug a USB stick in"),
+              ("usb:3", "usbc", "USB-C port 1", False, "USB 3 (fast): plug a USB stick in"), ("eth:eno1", "ethernet", "Ethernet", False, "Plug in a live network cable"),
+              ("video:HDMI", "video", "HDMI", False, "Connect a monitor or TV"), ("sd", "sd", "Memory card reader", False, "Insert an SD card"),
+              ("jack", "jack", "Headphone jack", False, "Plug headphones in")]
+ports.collect = lambda: {"uncertain": False, "ports": [dict(zip(("id", "kind", "name", "now", "detail"), x)) for x in DEMO_PORTS]}
+radios.wifi_scan = lambda: {"ok": True, "count": 12, "networks": [{"ssid": "Workshop", "signal": -48.0}, {"ssid": "Office-5G", "signal": -63.0}, {"ssid": "Guest", "signal": -78.0}]}
+radios.bluetooth_scan = lambda: {"ok": True, "count": 2, "devices": [{"addr": "x", "name": "Pixel 9"}, {"addr": "y", "name": "JBL Flip"}]}
+radios.wwan = lambda: {"ok": False, "error": "No LTE/WWAN modem detected"}
+radios.gps = lambda: {"ok": False, "error": "No GPS data found"}
 appmod._cache.clear()
 
 if __name__ == "__main__":

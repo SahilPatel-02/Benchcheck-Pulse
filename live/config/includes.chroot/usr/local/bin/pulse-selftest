@@ -17,6 +17,7 @@ done
 echo "backend answered after $((i / 2)) s" > "$OUT"
 
 fail=""
+grep -qw nomodeset /proc/cmdline && echo "PULSE-MODE safe" > "$OUT" || echo "PULSE-MODE normal" > "$OUT"
 check() {  # check <name> <path> <text that must appear in the answer>
   body=$(curl -sf --max-time 60 "$API$2") || { fail="$fail $1(no answer)"; return; }
   echo "$1: $(echo "$body" | head -c 600)" > "$OUT"
@@ -74,23 +75,38 @@ if [ $ok -lt 5 ]; then
   journalctl -u pulse-kiosk -n 25 --no-pager > "$OUT" 2>&1
 fi
 
-# The troubleshooting text console: the dashboard's Console button must reach tty2 (with a login
-# prompt running there) and the dashboard must still be there after switching back.
-curl -sf -X POST "$API/api/console" >/dev/null || fail="$fail console(button failed)"
-sleep 2
+check ports  /api/ports  '"ports"'
+check doctor /api/doctor '"checks"'
+
+# Nothing may fail at start-up (a "[FAILED]" line at boot worries people and hides real faults).
+failed=$(systemctl --failed --plain --no-legend | cut -d' ' -f1 | tr '\n' ' ')
+[ -z "$failed" ] || { fail="$fail start-up($failed)"; systemctl status $failed --no-pager > "$OUT" 2>&1; }
+
+# The troubleshooting console: it must open, show a working shell (read from the screen itself),
+# and the dashboard must still be there after switching back.
+console_ok() {  # the text on tty2 shows the welcome and the prompt, and no login problem
+  grep -qa "Pulse technician console" /dev/vcs2 && grep -qa "pulse>" /dev/vcs2 \
+    && ! grep -qai "authentication failure\|login:" /dev/vcs2
+}
+curl -sf -X POST "$API/api/console" >/dev/null || fail="$fail console(would not open)"
+sleep 3
 [ "$(fgconsole 2>/dev/null)" = "2" ] || fail="$fail console(did not switch to tty2)"
-systemctl is-active --quiet getty@tty2 || fail="$fail console(no login prompt on tty2)"
+console_ok || { fail="$fail console(no working shell)"; fold -w 80 /dev/vcs2 > "$OUT"; }
 chvt 1; sleep 2
 systemctl is-active --quiet pulse-kiosk && pgrep -x chromium >/dev/null || fail="$fail console(dashboard gone after switching back)"
 
 if [ -z "$fail" ]; then say "PASS"; else say "FAIL$fail"; exit 1; fi
 
-# Phase 2: the host now presses Ctrl+Alt+F2 on the (virtual) keyboard. Wait for the console switch.
-i=0
-until [ "$(fgconsole 2>/dev/null)" = "2" ]; do
-  i=$((i + 1))
-  [ $i -ge 60 ] && { echo "PULSE-VT FAIL Ctrl+Alt+F2 did not open the text console" > "$OUT"; exit 1; }
-  sleep 1
+# Phase 2: the host now presses the shortcuts on the (virtual) keyboard: first Ctrl+Alt+F2,
+# then, back in the dashboard, Ctrl+Alt+C. Each must open the console.
+for key in F2 C; do
+  echo "PULSE-VT READY $key" > "$OUT"
+  i=0
+  until [ "$(fgconsole 2>/dev/null)" = "2" ]; do
+    i=$((i + 1))
+    [ $i -ge 60 ] && { echo "PULSE-VT FAIL Ctrl+Alt+$key did not open the console" > "$OUT"; exit 1; }
+    sleep 1
+  done
+  sleep 3; chvt 1; sleep 4
 done
 echo "PULSE-VT PASS" > "$OUT"
-chvt 1

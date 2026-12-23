@@ -49,12 +49,13 @@ def collect_parts(system: dict, battery: dict, storage: dict) -> list:
     model = " ".join(x for x in (clean(dmi.get("sys_vendor")), clean(dmi.get("product_name"))) if x)
     add(f"Unit: {model}" if model else "Unit", dmi.get("product_sku") or dmi.get("product_name"), dmi.get("product_serial"))
     add("Motherboard", " ".join(x for x in (clean(dmi.get("board_name")), clean(dmi.get("board_version"))) if x), dmi.get("board_serial"))
-    for m in system.get("memory", {}).get("modules", []):
-        add(f"RAM {m.get('slot', '')} {m.get('size', '')}".strip(), m.get("part"), m.get("serial"))
-    for p in battery.get("packs", []):
-        add(f"Battery {p.get('name', '')}".strip(), p.get("model"), p.get("serial"))
-    for d in storage.get("drives", []):
-        add(f"Drive {d.get('device', '')}".strip(), d.get("model"), d.get("serial"))
+    for i, m in enumerate(system.get("memory", {}).get("modules", []), 1):
+        add(f"RAM {m.get('size', '')} (slot {i})", m.get("part"), m.get("serial"))
+    packs = battery.get("packs", [])
+    for i, p in enumerate(packs, 1):
+        add("Battery" if len(packs) == 1 else f"Battery {i}", p.get("model"), p.get("serial"))
+    for i, d in enumerate(storage.get("drives", []), 1):
+        add(f"Drive {i}", d.get("model"), d.get("serial"))
     for name in ("Detachable keyboard", "Screen", "Charger", "Wi-Fi card"):
         add(name, auto=False)
     return parts

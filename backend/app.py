@@ -10,21 +10,21 @@ from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
-from . import jobs, labels, profiles, report
+from . import doctor, jobs, labels, profiles, report
 from .probes import (audio, battery, cpu_stress, disk_tests, input_events, leds, memtest,  # noqa: F401
-                     radios, storage, sysinfo, usb_ports)
+                     ports, radios, storage, sysinfo)
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 
 app = FastAPI(title="Pulse")
-_usb = None
+_ports = None
 _cache = {}
 
 
 @app.on_event("startup")
 def _start():
-    global _usb
-    _usb = usb_ports.Tracker()
+    global _ports
+    _ports = ports.Tracker()
 
 
 def _system():
@@ -82,15 +82,37 @@ def set_kbd_backlight(body: dict = Body(...)):
     return {"ok": True}
 
 
-@app.get("/api/usb")
-def get_usb():
-    return _usb.state()
+@app.get("/api/ports")
+def get_ports():
+    return _ports.state()
 
 
-@app.post("/api/usb/reset")
-def reset_usb():
-    _usb.reset()
-    return _usb.state()
+@app.post("/api/ports/reset")
+def reset_ports():
+    _ports.reset()
+    return _ports.state()
+
+
+# ---- troubleshooting (Ctrl+Alt+T in the dashboard) ----
+@app.get("/api/doctor")
+async def doctor_check():
+    return await asyncio.to_thread(doctor.check)
+
+
+@app.get("/api/doctor/details")
+async def doctor_details():
+    return await asyncio.to_thread(doctor.details)
+
+
+@app.post("/api/doctor/action")
+async def doctor_action(body: dict = Body(...)):
+    name = str(body.get("name", ""))
+    if name == "save-log":
+        return await asyncio.to_thread(doctor.save_log)
+    if name not in doctor.ACTIONS:
+        raise HTTPException(404, "unknown action")
+    subprocess.Popen(doctor.ACTIONS[name])
+    return {"ok": True}
 
 
 @app.get("/api/radios/{which}")
@@ -190,7 +212,7 @@ async def save_labels(body: dict = Body(...)):
 
 @app.post("/api/console")
 def technician_console():
-    """Switch to the text console (tty2) for troubleshooting. Back: Ctrl+Alt+F1, or type  sudo chvt 1"""
+    """Switch to the text console (tty2) for troubleshooting. Back: Ctrl+Alt+F1, or type  back"""
     rc = subprocess.run(["chvt", "2"], capture_output=True).returncode
     if rc != 0:
         raise HTTPException(500, "could not switch to the text console")

@@ -50,9 +50,10 @@ def main():
     ap.add_argument("--out", default="vm-out")
     ap.add_argument("--timeout", type=int, default=900, help="seconds to wait for the self-test")
     ap.add_argument("--memory", default="3G")
+    ap.add_argument("--safe", action="store_true", help="boot the second menu entry (safe graphics mode)")
     a = ap.parse_args()
 
-    out = os.path.abspath(os.path.join(a.out, a.firmware))
+    out = os.path.abspath(os.path.join(a.out, a.firmware + ("-safe" if a.safe else "")))
     os.makedirs(out, exist_ok=True)
     serial_log = os.path.join(out, "serial.log")
     mon = os.path.join(out, "monitor.sock")
@@ -103,6 +104,9 @@ def main():
             elapsed = time.time() - start
             # Press Enter now and then during the first 90 s, in case the boot menu waits for a key.
             if elapsed >= next_key and elapsed < 90:
+                if a.safe:  # Home = first entry, Down = the one below it
+                    monitor(mon, "sendkey home")
+                    monitor(mon, "sendkey down")
                 monitor(mon, "sendkey ret")
                 next_key += 5
             if elapsed >= next_shot:  # a screenshot every 30 s, to see where a boot got stuck
@@ -124,23 +128,24 @@ def main():
         time.sleep(5)  # give the dashboard a moment to draw, then take a final screenshot
         monitor(mon, f"screendump {out}/screen-final.png -f png")
         time.sleep(1)
+        if result == "PASS" and a.safe and "PULSE-MODE safe" not in open(serial_log, errors="replace").read():
+            result, line = "FAIL", "the normal entry was booted instead of safe graphics mode"
         if result == "PASS":
-            # The keyboard shortcut for the troubleshooting console: press it and see the console open.
-            monitor(mon, "sendkey ctrl-alt-f2")
-            vt = ""
-            for _ in range(75):
-                time.sleep(1)
-                try:
-                    vt = next((ln.strip() for ln in open(serial_log, errors="replace") if ln.startswith("PULSE-VT ")), "")
-                except OSError:
-                    pass
-                if vt:
-                    break
-            if vt:
-                monitor(mon, f"screendump {out}/screen-console.png -f png")
+            # The console shortcuts: the VM says which one it waits for, we press it.
+            vt, end = "", time.time() + 180
+            keys = {"PULSE-VT READY F2": "ctrl-alt-f2", "PULSE-VT READY C": "ctrl-alt-c"}
+            while time.time() < end and not vt:
+                time.sleep(2)
+                with open(serial_log, errors="replace") as f:
+                    lines = [ln.strip() for ln in f if ln.startswith("PULSE-VT ")]
+                vt = next((ln for ln in lines if ln.startswith(("PULSE-VT PASS", "PULSE-VT FAIL"))), "")
+                if lines and not vt and keys.get(lines[-1]):
+                    monitor(mon, "sendkey " + keys.pop(lines[-1]))
+                    time.sleep(2)
+                    monitor(mon, f"screendump {out}/screen-console.png -f png")
             print(f"[{a.firmware}] {vt or 'PULSE-VT FAIL no answer'}")
             if "PASS" not in vt:
-                result, line = "FAIL", vt or "Ctrl+Alt+F2 was not tested"
+                result, line = "FAIL", vt or "the console shortcuts were not tested"
     finally:
         monitor(mon, "quit")
         try:

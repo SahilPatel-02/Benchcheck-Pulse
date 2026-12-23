@@ -14,7 +14,8 @@ while [ $i -lt 60 ] && ! curl -sf http://127.0.0.1:8080/api/battery >/dev/null; 
 done
 
 EXTRA=""
-if [ "$FAILS" -ge 2 ]; then
+# Safe graphics mode (the second boot menu entry), or two quick failures: draw without the GPU.
+if [ "$FAILS" -ge 2 ] || grep -qw nomodeset /proc/cmdline; then
   export WLR_RENDERER=pixman
   EXTRA="--disable-gpu"
 fi
