@@ -16,7 +16,8 @@ systemctl mask getty@tty2.service
 systemctl enable pulse-console.service
 # The background SMART monitor fails on some drives and prints "[FAILED]" at boot. Pulse reads
 # the drives itself with smartctl, so the monitor is not needed.
-systemctl mask smartmontools.service smartd.service
+systemctl disable smartmontools.service   # also removes its alias, smartd.service
+systemctl mask smartmontools.service
 # Only runs inside a virtual machine (automated boot check), never on a real unit.
 systemctl enable pulse-selftest.service
 systemctl enable bluetooth.service || true
