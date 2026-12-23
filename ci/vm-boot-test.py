@@ -43,6 +43,25 @@ def monitor(sock_path, command):
         print(f"monitor: '{command}' not sent: {e}", flush=True)
 
 
+def dashboard_visible(sock_path, out):
+    """True if the dashboard's dark background really is on the screen (not a black or text screen)."""
+    ppm = os.path.join(out, "check.ppm")
+    monitor(sock_path, f"screendump {ppm}")
+    time.sleep(1)
+    try:
+        with open(ppm, "rb") as f:
+            data = f.read()
+        os.remove(ppm)
+    except OSError:
+        return False
+    pixels = data.split(b"\n", 3)[3]  # after "P6", the size and "255"
+    want = (0x0c, 0x0f, 0x13)  # --bg in ui/style.css
+    sample = [pixels[i:i + 3] for i in range(0, len(pixels) - 2, 3 * 101)]
+    near = sum(all(abs(a - b) <= 5 for a, b in zip(p, want)) and any(p) for p in sample)
+    print(f"dashboard background covers {100 * near // max(1, len(sample))}% of the screen", flush=True)
+    return near > len(sample) * 0.15
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("iso")
@@ -130,6 +149,8 @@ def main():
         time.sleep(1)
         if result == "PASS" and a.safe and "PULSE-MODE safe" not in open(serial_log, errors="replace").read():
             result, line = "FAIL", "the normal entry was booted instead of safe graphics mode"
+        if result == "PASS" and not dashboard_visible(mon, out):
+            result, line = "FAIL", "the dashboard runs but is not visible on the screen"
         if result == "PASS":
             # The console shortcuts: the VM says which one it waits for, we press it.
             vt, end = "", time.time() + 180

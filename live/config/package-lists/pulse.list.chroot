@@ -25,6 +25,12 @@ amd64-microcode
 cage
 chromium
 xwayland
+# safe graphics mode: a plain X server that needs no graphics driver
+xserver-xorg-core
+xserver-xorg-video-fbdev
+xserver-xorg-video-vesa
+xserver-xorg-input-libinput
+x11-utils
 mesa-utils
 libgl1-mesa-dri
 mesa-vulkan-drivers

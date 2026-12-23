@@ -63,16 +63,17 @@ job tone      tone '{"target": "both"}' 60
 job mic       mic  '{"seconds": 2}' 60 any
 job playback  playback '{}' 60
 
-# The dashboard itself: cage + Chromium must be running and stay up (not crash-looping).
+# The dashboard itself: the display (cage, or X in safe mode) + Chromium must be running and stay up (not crash-looping).
 ok=0; i=0
 while [ $i -lt 90 ] && [ $ok -lt 5 ]; do
-  if systemctl is-active --quiet pulse-kiosk && pgrep -x cage >/dev/null && pgrep -x chromium >/dev/null; then
+  if systemctl is-active --quiet pulse-kiosk && pgrep -x 'cage|Xorg' >/dev/null && pgrep -x chromium >/dev/null; then
     ok=$((ok + 1)); else ok=0; fi
   i=$((i + 1)); sleep 2
 done
 if [ $ok -lt 5 ]; then
   fail="$fail kiosk(dashboard never stayed up)"
   journalctl -u pulse-kiosk -n 25 --no-pager > "$OUT" 2>&1
+  { ls -l /dev/fb* /dev/dri; cat /proc/fb; dmesg | grep -i "fb\|vesa\|drm" | tail -n 15; tail -n 30 /tmp/pulse-xorg.log; } > "$OUT" 2>&1
 fi
 
 check ports  /api/ports  '"ports"'

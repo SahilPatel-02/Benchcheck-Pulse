@@ -17,7 +17,7 @@ to the `LOGS` folder on the PULSEREPORT drive, *Restart dashboard* reloads the s
 ## Boot menu
 
 - **Pulse by Sahil Patel**: the normal start.
-- **Pulse - safe graphics mode**: skips the graphics driver. Use it only when the normal start stays black.
+- **Pulse - safe graphics mode**: skips the graphics driver and draws on the basic display the BIOS sets up (Xorg instead of cage). Slower. Use it only when the normal start stays black.
   Everything works, but drawing is slower and screen brightness may not be adjustable.
 - "EFI stub: UEFI Secure Boot is enabled" is information, not an error.
 
