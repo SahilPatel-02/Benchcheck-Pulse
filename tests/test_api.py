@@ -111,3 +111,9 @@ def test_long_tests_api(fake_unit):
     assert fake_unit.post("/api/jobs/cpu", json={"colour": "red"}).status_code == 400
     assert fake_unit.get("/api/jobs/nope").status_code == 404
     assert any(j["id"] == job_id for j in fake_unit.get("/api/jobs").json())
+
+
+def test_camera_details_can_be_saved(fake_unit, tmp_path, monkeypatch):
+    monkeypatch.setattr(report, "find_target", lambda: {"dir": str(tmp_path / "out"), "where": "test", "persistent": True})
+    r = fake_unit.post("/api/cameras/details").json()
+    assert (tmp_path / "out" / r["file"]).exists()

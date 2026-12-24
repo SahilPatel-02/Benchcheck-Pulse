@@ -38,4 +38,4 @@ to the `LOGS` folder on the PULSEREPORT drive, *Restart dashboard* reloads the s
 | Ethernet | Only real network sockets. Modems and Wi-Fi are left out. "Cable link" needs both a carrier and a speed from the network chip, which is named next to it. |
 | GPS | Data sent by the GPS chip or the modem, with its checksum verified. Never from Wi-Fi. |
 | Battery | The battery's own chip. "Not reported" means that this battery does not tell. |
-| Rear camera on some tablets | A sensor wired to the Intel imaging chip. Only the Windows driver can show its picture, so test it with the Windows Camera app. |
+| Rear camera on some tablets | A sensor wired to the Intel imaging chip. Pulse needs to know how each model wires it before it can show a picture. Until then, test it with the Windows Camera app. **Save camera details** in the Camera test writes the wiring (BIOS tables DSDT and SSDT, chip names, kernel messages) to `LOGS/camera_….zip` on the pen drive. |

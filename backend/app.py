@@ -3,6 +3,7 @@
 Run (as root, on the unit):  python3 -m uvicorn backend.app:app --host 127.0.0.1 --port 8080
 """
 import asyncio
+import os
 import subprocess
 import threading
 from pathlib import Path
@@ -79,6 +80,13 @@ def get_displays():
 @app.get("/api/cameras")
 def get_cameras():
     return cameras.collect()
+
+
+@app.post("/api/cameras/details")
+async def save_camera_details():
+    target = report.find_target()
+    name = await asyncio.to_thread(cameras.save_details, os.path.join(target["dir"], "LOGS"))
+    return {"file": "LOGS/" + name, "where": target["where"], "persistent": target["persistent"]}
 
 
 @app.get("/api/inputs")

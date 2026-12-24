@@ -566,9 +566,19 @@ TESTS.camera = async () => {
     const chips = h('div', { class: 'chips' });
     const draw = () => chips.replaceChildren(...['works in Windows', 'does not work in Windows', 'not tested'].map((x) => h('button', { class: rear === x ? 'on' : '', onclick: () => { rear = x; draw(); } }, x[0].toUpperCase() + x.slice(1))));
     draw();
-    extra.replaceChildren(h('div', { class: 'card warnbox' }, h('b', {}, 'This unit has a camera connection that only works in Windows'),
-      h('p', {}, `Usually the rear camera. It is wired to the Intel imaging chip${c.windows_only.sensors.length ? ` (sensor ${c.windows_only.sensors.join(', ')})` : ''}, and Pulse cannot show its picture. A missing picture here is not a fault.`),
-      h('p', {}, 'To test it: start Windows, open the Camera app and tap the switch camera button. Then pick the result:'), chips));
+    const saved = h('p', { class: 'muted' });
+    const save = h('button', { onclick: async () => {
+      save.disabled = true; saved.textContent = 'Saving…';
+      try {
+        const r = await api('/api/cameras/details', { method: 'POST' });
+        saved.textContent = `Saved ${r.file} (${r.where}).` + (r.persistent ? '' : ' This is not on the pen drive and is lost at shutdown.');
+      } catch (_) { saved.textContent = 'Saving did not work. Try again.'; }
+      save.disabled = false;
+    } }, 'Save camera details');
+    extra.replaceChildren(h('div', { class: 'card warnbox' }, h('b', {}, 'This unit has a camera that Pulse cannot show yet'),
+      h('p', {}, `Usually the rear camera. It is wired to the Intel imaging chip${c.windows_only.sensors.length ? ` (sensor ${c.windows_only.sensors.join(', ')})` : ''}, and Pulse does not know this model's wiring yet. A missing picture here is not a fault.`),
+      h('p', {}, 'To test it: start Windows, open the Camera app and tap the switch camera button. Then pick the result:'), chips,
+      h('p', {}, 'To help add this camera to Pulse, save its details to the pen drive. No personal data is included.'), save, saved));
   }).catch(() => {});
   try {
     const tmp = await navigator.mediaDevices.getUserMedia({ video: true });  // unlocks device labels

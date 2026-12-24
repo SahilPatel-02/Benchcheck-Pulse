@@ -1,5 +1,6 @@
 """Accuracy checks for GPS, battery details, network sockets and Windows-only cameras."""
 import os
+import zipfile
 
 import pytest
 
@@ -24,7 +25,7 @@ def unit(tmp_path, monkeypatch):
     if os.name == "nt":
         pytest.skip("uses symlinks and ':' in file names")
     monkeypatch.setattr(util, "SYS_ROOT", str(tmp_path))
-    for module in (radios, ports, battery):
+    for module in (radios, ports, battery, cameras):
         monkeypatch.setattr(module, "run", lambda *a, **k: (None, "", ""))
     monkeypatch.setattr(radios, "_chip_names", {})
     monkeypatch.setattr(ports, "_built_in", set())
@@ -88,6 +89,7 @@ def test_a_link_without_a_speed_is_not_a_link(unit):
 
 def test_a_camera_in_a_port_marked_as_outside_is_left_out(unit):
     base = "/sys/bus/usb/devices/1-0:1.0/usb1-port"
+    put(unit, "/proc/uptime", "10.0 5.0")   # just started: also holds when another test's port tracker is still polling
     put(unit, "/sys/bus/usb/devices/usb1/speed", "480")
     for n in (1, 2):
         put(unit, f"{base}{n}/connect_type", "hotplug")
@@ -135,3 +137,14 @@ def test_windows_only_rear_camera(unit):
     put(unit, "/sys/bus/acpi/devices/OVTI5648:00/status", "0")      # listed by the BIOS, not fitted
     put(unit, "/sys/class/video4linux/video0/name", "Integrated Webcam")
     assert cameras.collect() == {"usb": ["Integrated Webcam"], "windows_only": {"sensors": ["OV8858"]}}
+
+
+def test_camera_details_hold_the_wiring_but_never_the_windows_key(unit, tmp_path):
+    put(unit, "/sys/class/dmi/id/product_name", "CF-33-1")
+    for t in ("DSDT", "SSDT1", "MSDM", "dynamic/SSDT9"):
+        put(unit, f"/sys/firmware/acpi/tables/{t}", t)
+    name = cameras.save_details(str(tmp_path / "out"))
+    z = zipfile.ZipFile(tmp_path / "out" / name)
+    assert name.startswith("camera_CF-33-1_")
+    assert sorted(z.namelist()) == ["acpi/DSDT.aml", "acpi/SSDT1.aml", "acpi/dynamic/SSDT9.aml", "info.txt"]
+    assert "CF-33-1" in z.read("info.txt").decode()
