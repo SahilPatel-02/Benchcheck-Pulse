@@ -12,7 +12,7 @@ import threading
 import time
 
 from ..util import exists, listdir, p, read, read_int, run
-from . import radios
+from . import gps, radios
 from .usb_ports import SPEED
 
 ROOT_HUB_RE = re.compile(r"^usb(\d+)$")
@@ -23,6 +23,30 @@ def _link(path: str) -> str:
         return os.path.basename(os.readlink(p(path)))
     except OSError:
         return ""
+
+
+_built_in = set()   # ports whose device was there from the start and is part of the unit
+_looked = False
+
+
+def _is_built_in(path: str) -> bool:
+    """A camera, Bluetooth, smart card reader or modem: never something a technician plugs in to test."""
+    for d in listdir(path):
+        if not re.match(r"^\d+-[\d.]+:\d", d):
+            continue
+        cls = "".join(read(f"{path}/{d}/{f}", "") or "" for f in ("bInterfaceClass", "bInterfaceSubClass", "bInterfaceProtocol"))
+        if cls[:2] in ("0e", "0b") or cls == "e00101" or _link(f"{path}/{d}/driver") in ("cdc_mbim", "qmi_wwan", "sierra_net"):
+            return True
+    return False
+
+
+def _note_built_in(raw: dict):
+    """Some BIOSes mark internal ports as outside sockets. What is in them just after start-up gives them away."""
+    global _looked
+    uptime = float((read("/proc/uptime", "") or "9999").split()[0])
+    if not _looked or uptime < 180:
+        _built_in.update(n for n, r in raw.items() if r["device"] and _is_built_in(r["path"]))
+    _looked = True
 
 
 def usb_sockets() -> tuple:
@@ -41,7 +65,8 @@ def usb_sockets() -> tuple:
             base = f"{hub}/{name}"
             raw[name] = {"connect_type": read(f"{base}/connect_type", "unknown"), "peer": _link(f"{base}/peer"),
                          "type_c": exists(f"{base}/connector"), "usb3": hub_speed >= 5000,
-                         "device": _device(f"{base}/device")}
+                         "device": _device(f"{base}/device"), "path": f"{base}/device"}
+    _note_built_in(raw)
     wanted = {n for n, r in raw.items() if r["connect_type"] == "hotplug"}
     uncertain = not wanted
     if uncertain:  # the firmware says nothing: show every port it does not call internal
@@ -52,6 +77,8 @@ def usb_sockets() -> tuple:
             continue
         halves = [name] + ([raw[name]["peer"]] if raw[name]["peer"] in raw else [])
         done.update(halves)
+        if _built_in.intersection(halves):
+            continue
         sockets.append({"id": "usb:" + "+".join(sorted(halves)),
                         "type_c": any(raw[h]["type_c"] for h in halves),
                         "usb3": any(raw[h]["usb3"] for h in halves),
@@ -125,9 +152,17 @@ def smart_card_reader() -> bool:
 
 
 def serial_ports() -> list:
-    return sorted((n for n in listdir("/sys/class/tty")
-                   if re.match(r"^ttyS\d+$", n) and (read_int(f"/sys/class/tty/{n}/type", 0) or 0) != 0
-                   and exists(f"/sys/class/tty/{n}/device")), key=lambda n: int(n[4:]))
+    """Real 9-pin sockets. Leaves out the processor's internal serial lines, Intel's remote management
+    port, and a serial port that the built-in GPS is wired to."""
+    out = []
+    for n in listdir("/sys/class/tty"):
+        if not re.match(r"^ttyS\d+$", n) or (read_int(f"/sys/class/tty/{n}/type", 0) or 0) == 0 or n in gps.serial_ports_used:
+            continue
+        where = os.path.realpath(p(f"/sys/class/tty/{n}"))
+        pci = re.findall(r"/(\w{4}:\w\w:\w\w\.\w)/", where)
+        if "/pnp" in where or (pci and read(f"/sys/bus/pci/devices/{pci[-1]}/vendor") != "0x8086"):
+            out.append(n)
+    return sorted(out, key=lambda n: int(n[4:]))
 
 
 def collect() -> dict:
@@ -148,11 +183,14 @@ def collect() -> dict:
             partner = exists(f"/sys/class/typec/{name}-partner")
             ports.append({"id": f"typec:{name}", "kind": "usbc", "name": f"USB-C port {i + 1}", "now": partner,
                           "detail": "Something is connected" if partner else "Plug a USB-C device in"})
-    for i, e in enumerate(radios.ethernet()["ports"]):
-        speed = e.get("speed_mbps")
-        ports.append({"id": f"eth:{e['name']}", "kind": "ethernet", "name": f"Ethernet{'' if i == 0 else f' {i + 1}'}", "now": e["link"],
-                      "detail": (f"Network link at {speed} Mb/s" if speed and speed != "-1" else "Network link up") if e["link"]
-                      else "Plug in a live network cable"})
+    counts = {False: 0, True: 0}
+    for e in radios.ethernet()["ports"]:
+        counts[e["usb"]] += 1
+        name = "Ethernet (dock or USB adapter)" if e["usb"] else "Ethernet"
+        name += f" {counts[e['usb']]}" if counts[e["usb"]] > 1 else ""
+        state = f"Cable link at {e['speed_mbps']} Mb/s" if e["link"] else "No cable link. Plug in a live network cable"
+        ports.append({"id": f"eth:{e['name']}", "kind": "ethernet", "name": name, "now": e["link"],
+                      "detail": state + (f" · {e['chip']}" if e["chip"] else "")})
     ports.extend(video_outputs(has_type_c))
     for present in card_reader():
         ports.append({"id": "sd", "kind": "sd", "name": "Memory card reader", "now": present,

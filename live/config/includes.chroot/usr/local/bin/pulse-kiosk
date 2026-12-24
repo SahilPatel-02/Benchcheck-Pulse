@@ -69,7 +69,11 @@ export WLR_NO_HARDWARE_CURSORS=1
 export XDG_SESSION_TYPE=wayland
 
 START=$(date +%s)
-dashboard cage -s -- chromium --ozone-platform=wayland
+# cage draws its own pointer in the middle of the screen until a mouse moves, which never happens on a
+# touch unit. Give cage an invisible pointer; the browser shows the normal one when a mouse moves.
+XCURSOR_PATH=/usr/share/pulse-cursor
+export XCURSOR_PATH
+dashboard cage -s -- env -u XCURSOR_PATH chromium --ozone-platform=wayland
 
 # cage waits 10 s for a display before it gives up, so count anything below 15 s as a failed start.
 if [ $(( $(date +%s) - START )) -lt 15 ]; then

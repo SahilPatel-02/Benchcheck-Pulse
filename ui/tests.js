@@ -62,20 +62,25 @@ TESTS.parts = async () => {
   ref.el.append(h('div', { class: 'mf' }, name, addBtn, h('div', { class: 'grow' }), h('button', { onclick: () => scanPartDialog(draw) }, 'Scan any label'), save));
 };
 
+const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`);
 TESTS.battery = () => {
   const body = h('div');
   const draw = () => {
     const b = S.summary.battery;
     body.replaceChildren(
-      h('p', { class: 'muted' }, 'Health = full-charge capacity ÷ design capacity. 80% or more is good, 60–80% is worn, under 60% should be replaced. To check charging, unplug and replug AC and watch the status change.'),
+      h('p', { class: 'muted' }, 'Health = full-charge capacity ÷ design capacity. 80% or more is good, 60–80% is worn, under 60% should be replaced. To check charging, unplug and replug AC and watch the status change. All numbers come from the chip inside the battery.'),
       h('p', {}, 'AC adapter: ', h('b', { class: b.ac_online ? 'good' : 'warnc' }, b.ac_online === null ? 'unknown' : b.ac_online ? 'connected' : 'not connected')),
       ...(b.packs.length ? b.packs.map((p) => h('div', { class: 'section' }, h('h4', {}, batteryName(b.packs.indexOf(p), b.packs.length)), kv([
         ['Health', h('b', { class: { good: 'good', warn: 'warnc', bad: 'bad' }[p.verdict] || '' }, `${p.health_pct ?? '?'}%`)],
         ['Capacity (full / design)', `${p.full ?? '?'} / ${p.design ?? '?'} ${p.unit}`],
         ['Charge', `${p.charge_pct ?? '?'}% (${p.now ?? '?'} ${p.unit})`], ['Status', p.status],
-        ['Cycle count', p.cycles ?? 'not reported'], ['Voltage', p.voltage_v ? `${p.voltage_v} V` : '—'],
-        ['Pack', `${p.manufacturer} ${p.model} ${p.technology}`], ['Serial', p.serial],
-      ]))) : [h('p', { class: 'bad' }, 'No battery detected.')]));
+        [p.status === 'Charging' ? 'Charging at' : 'Power use', p.watts ? `${p.watts} W${p.minutes ? ` · about ${duration(p.minutes)} until ${p.status === 'Charging' ? 'full' : 'empty'}` : ''}` : 'nothing flowing right now'],
+        p.charge_limit_pct && p.charge_limit_pct < 100 && ['Charge limit', `Set to stop at ${p.charge_limit_pct}% (battery saver in the BIOS or Windows, not a fault)`],
+        ['Cycle count', p.cycles ?? 'not reported by this battery'],
+        ['Voltage', p.voltage_v ? `${p.voltage_v} V now${p.design_voltage_v ? `, ${p.design_voltage_v} V rated` : ''}` : '—'],
+        ['Battery pack', [p.manufacturer, p.model].filter(Boolean).join(' ') || 'not reported'], ['Type', p.technology || 'not reported'],
+        ['Serial number', p.serial || 'not reported'], ['Made on', p.made_on || 'not reported'],
+      ].filter(Boolean)), p.note ? h('p', { class: 'warnc small' }, p.note) : null)) : [h('p', { class: 'bad' }, 'No battery detected.')]));
   };
   draw();
   const t = setInterval(async () => { S.summary.battery = await api('/api/battery'); draw(); }, 3000);
@@ -505,7 +510,8 @@ TESTS.camera = async () => {
   const video = h('video', { autoplay: true, playsinline: true, muted: true });
   const list = h('div', { class: 'chips' });
   const info = h('p', { class: 'muted' }, 'Looking for cameras…');
-  let stream = null, cams = [];
+  const extra = h('div');
+  let stream = null, cams = [], rear = '';
   const stop = () => { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; };
   const start = async (id) => {
     stop();
@@ -518,8 +524,19 @@ TESTS.camera = async () => {
     } catch (e) { info.textContent = 'Camera failed to start: ' + e.message; }
   };
   const camName = (c, n) => (c?.label || '').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/i, '').replace(/_/g, ' ') || `Camera ${n + 1}`;
-  const ref = openModal({ title: 'Camera test', body: h('div', {}, info, list, video), onClose: stop });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('camera', () => `${cams.length} camera(s): ${cams.map(camName).join(', ')}`, ref)));
+  const ref = openModal({ title: 'Camera test', body: h('div', {}, info, list, video, extra), onClose: stop });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('camera', () => `${cams.length} camera(s): ${cams.map(camName).join(', ')}` + (rear ? ` · Windows-only camera: ${rear}` : ''), ref)));
+  // A rear camera wired to the Intel imaging chip gives a picture only with the Windows driver.
+  api('/api/cameras').then((c) => {
+    if (!c.windows_only) return;
+    rear = 'not tested';
+    const chips = h('div', { class: 'chips' });
+    const draw = () => chips.replaceChildren(...['works in Windows', 'does not work in Windows', 'not tested'].map((x) => h('button', { class: rear === x ? 'on' : '', onclick: () => { rear = x; draw(); } }, x[0].toUpperCase() + x.slice(1))));
+    draw();
+    extra.replaceChildren(h('div', { class: 'card warnbox' }, h('b', {}, 'This unit has a camera connection that only works in Windows'),
+      h('p', {}, `Usually the rear camera. It is wired to the Intel imaging chip${c.windows_only.sensors.length ? ` (sensor ${c.windows_only.sensors.join(', ')})` : ''}, and Pulse cannot show its picture. A missing picture here is not a fault.`),
+      h('p', {}, 'To test it: start Windows, open the Camera app and tap the switch camera button. Then pick the result:'), chips));
+  }).catch(() => {});
   try {
     const tmp = await navigator.mediaDevices.getUserMedia({ video: true });  // unlocks device labels
     tmp.getTracks().forEach((t) => t.stop());
@@ -697,7 +714,17 @@ TESTS.radios = () => {
         list((r.devices || []).filter((d) => d.name && !/^[0-9A-F-]{17}$/i.test(d.name)).slice(0, 4).map((d) => [d.name, ''])))),
       radio('wwan', 'Mobile data', (r) => h('div', {}, ...(r.modems || []).map((m) => list([['Modem', m.model || 'Found'], ['SIM card', m.sim ? 'Inserted' : 'None'],
         ['IMEI', m.imei || '—'], ['Signal', m.signal_pct != null ? `${m.signal_pct}%` : '—']])))),
-      radio('gps', 'GPS', (r) => h('div', {}, h('p', {}, r.fix ? 'Position found' : 'Receiver works. A position needs a view of the sky.'), h('p', { class: 'muted' }, `${r.satellites} satellites`)))));
+      radio('gps', 'GPS', (r) => h('div', {}, ...r.receivers.map((g) => h('div', {}, list([
+        ['GPS chip', g.chip], ['Where', g.where], g.firmware && ['Firmware', g.firmware],
+        ['Receiver', g.silent ? 'Found, but sends no data' : 'Sending data'],
+        ['Satellites in view', g.systems.join(', ') || String(g.satellites)],
+        ['Used for the position', String(g.used)],
+        g.best_signal && ['Best signal', `${g.best_signal} dB (${g.best_signal >= 35 ? 'good' : g.best_signal >= 25 ? 'fair' : 'weak'})`],
+        ['Position', g.fix && g.lat != null ? `${g.lat}, ${g.lon}` : 'Not yet'],
+        g.fix && g.altitude_m && ['Height', `${g.altitude_m} m`], g.utc && ['Satellite time', g.utc],
+      ].filter(Boolean)))),
+        h('p', { class: 'muted small' }, r.receivers.some((g) => g.fix) ? 'The position comes from satellites through this chip, not from Wi-Fi.'
+          : 'A position needs a view of the sky and can take a few minutes. It only comes from satellites through this chip, never from Wi-Fi.')))));
   const ref = openModal({ title: 'Wireless test', body, onClose: () => { alive = false; } });
   const label = { wifi: 'Wi-Fi', bluetooth: 'Bluetooth', wwan: 'Mobile data', gps: 'GPS' };
   ref.el.append(h('div', { class: 'mf' }, verdictButtons('radios', () => Object.entries(results).map(([k, r]) => `${label[k]} ${r.ok ? 'works' : 'not working'}`).join(' · '), ref)));

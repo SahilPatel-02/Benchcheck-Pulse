@@ -111,6 +111,13 @@ DETAIL_COMMANDS = [
 LOG_COMMANDS = DETAIL_COMMANDS + [
     ("Kernel log", ["dmesg"]), ("Full journal", ["journalctl", "-b", "--no-pager", "-n", "2000"]),
     ("PCI devices", ["lspci", "-nnk"]), ("USB devices", ["lsusb"]), ("Failed services", ["systemctl", "--failed"]),
+    ("USB tree", ["lsusb", "-t"]), ("Network cards", ["ip", "-d", "link"]),
+    ("Network drivers", ["sh", "-c", "ls -l /sys/class/net/*/device/driver; grep . /sys/class/net/*/carrier /sys/class/net/*/speed"]),
+    ("USB sockets", ["sh", "-c", "grep . /sys/bus/usb/devices/*/usb*-port*/connect_type"]),
+    ("Serial ports", ["sh", "-c", "ls -l /sys/class/tty | grep -v virtual"]),
+    ("Cameras", ["sh", "-c", "grep . /sys/class/video4linux/*/name; for d in /sys/bus/acpi/devices/*; do "
+                 "[ \"$(cat $d/status 2>/dev/null)\" = 15 ] && echo $(basename $d); done"]),
+    ("Battery", ["sh", "-c", "grep . /sys/class/power_supply/*/* 2>/dev/null; dmidecode -t 22"]),
     ("Sound cards", ["aplay", "-l"]), ("Inputs", ["cat", "/proc/bus/input/devices"]),
 ]
 

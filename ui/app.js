@@ -293,5 +293,15 @@ $('#btn-rescan').onclick = async () => {
 $('#btn-grade').onclick = () => TESTS.grade();
 $('#btn-off').onclick = () => { if (confirm('Shut down this unit?')) api('/api/power/poweroff', { method: 'POST' }); };
 $('#btn-reboot').onclick = () => { if (confirm('Reboot this unit?')) api('/api/power/reboot', { method: 'POST' }); };
+// The pointer shows only while a mouse or touchpad moves, so touch units have no arrow in the way.
+let pointerTimer = 0;
+document.documentElement.classList.add('nopointer');
+addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse' || (!e.movementX && !e.movementY)) return;
+  document.documentElement.classList.remove('nopointer');
+  clearTimeout(pointerTimer);
+  pointerTimer = setTimeout(() => document.documentElement.classList.add('nopointer'), 5000);
+}, true);
+addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') document.documentElement.classList.add('nopointer'); }, true);
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 init();

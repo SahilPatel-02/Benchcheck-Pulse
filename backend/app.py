@@ -4,6 +4,7 @@ Run (as root, on the unit):  python3 -m uvicorn backend.app:app --host 127.0.0.1
 """
 import asyncio
 import subprocess
+import threading
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -11,7 +12,7 @@ from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
 from . import doctor, hotkeys, jobs, labels, profiles, report
-from .probes import (audio, battery, cpu_stress, disk_tests, input_events, leds, memtest,  # noqa: F401
+from .probes import (audio, battery, cameras, cpu_stress, disk_tests, gps, input_events, leds, memtest,  # noqa: F401
                      ports, radios, storage, sysinfo)
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
@@ -26,6 +27,7 @@ def _start():
     global _ports
     _ports = ports.Tracker()
     hotkeys.start()
+    threading.Thread(target=gps.find_internal, daemon=True).start()
 
 
 def _system():
@@ -62,6 +64,11 @@ async def get_storage():
 @app.get("/api/displays")
 def get_displays():
     return sysinfo.displays()
+
+
+@app.get("/api/cameras")
+def get_cameras():
+    return cameras.collect()
 
 
 @app.get("/api/inputs")
@@ -119,7 +126,7 @@ async def doctor_action(body: dict = Body(...)):
 @app.get("/api/radios/{which}")
 async def get_radio(which: str):
     fn = {"wifi": radios.wifi_scan, "bluetooth": radios.bluetooth_scan,
-          "wwan": radios.wwan, "gps": radios.gps, "rfkill": radios.rfkill,
+          "wwan": radios.wwan, "gps": gps.check, "rfkill": radios.rfkill,
           "ethernet": radios.ethernet}.get(which)
     if fn is None:
         raise HTTPException(404)

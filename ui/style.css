@@ -5,6 +5,7 @@
   --radius:14px;
 }
 *{box-sizing:border-box}
+.nopointer,.nopointer *{cursor:none!important}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
   font:15px/1.45 Inter,"DejaVu Sans",system-ui,sans-serif;user-select:none;-webkit-user-select:none;overflow:hidden}
 button{font:inherit;font-weight:500;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:10px;

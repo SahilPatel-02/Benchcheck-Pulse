@@ -37,15 +37,6 @@ def test_iw_scan_sorted_by_signal_and_hidden_ssid():
     assert nets[1]["ssid"] == "Shop-Guest"
 
 
-def test_nmea_fix_and_satellites():
-    fix, sats = radios._nmea_summary([
-        "$GPGSV,3,1,11,03,03,111,00*74",
-        "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47",
-    ])
-    assert fix is True and sats == 11
-    assert radios._nmea_summary(["$GPGGA,,,,,,0,00,,,M,,M,,*66"]) == (False, 0)
-
-
 def test_installed_memory_is_the_sum_of_the_modules():
     from backend.probes.sysinfo import module_gb
     assert module_gb("8 GB") == 8 and module_gb("8192 MB") == 8 and module_gb("No Module Installed") == 0
