@@ -14,6 +14,8 @@ Inside the image, pulse-selftest.service (VM only) calls the backend API and pri
 Needs: qemu-system-x86_64, and for UEFI the ovmf package. Uses KVM when /dev/kvm is usable.
 """
 import argparse
+import base64
+import collections
 import os
 import shutil
 import socket
@@ -39,8 +41,29 @@ def monitor(sock_path, command):
             s.sendall((command + "\n").encode())
             time.sleep(0.3)
             s.recv(4096)
+    except OSError as e:
+        print(f"monitor: '{command}' not sent: {e}", flush=True)
+
+
+def dashboard_visible(sock_path, out):
+    """True if the dashboard's dark background really is on the screen (not a black or text screen)."""
+    ppm = os.path.join(out, "check.ppm")
+    monitor(sock_path, f"screendump {ppm}")
+    time.sleep(1)
+    try:
+        with open(ppm, "rb") as f:
+            data = f.read()
+        os.remove(ppm)
     except OSError:
-        pass
+        return False
+    pixels = data.split(b"\n", 3)[3]  # after "P6", the size and "255"
+    want = (0x0c, 0x0f, 0x13)  # --bg in ui/style.css
+    sample = [pixels[i:i + 3] for i in range(0, len(pixels) - 2, 3 * 101)]
+    size, common = data.split(b"\n", 3)[1].decode(), collections.Counter(p.hex() for p in sample).most_common(6)
+    print(f"screen {size}, most common colours {common}", flush=True)
+    near = sum(all(abs(a - b) <= 5 for a, b in zip(p, want)) and any(p) for p in sample)
+    print(f"dashboard background covers {100 * near // max(1, len(sample))}% of the screen", flush=True)
+    return near > len(sample) * 0.15
 
 
 def main():
@@ -50,9 +73,10 @@ def main():
     ap.add_argument("--out", default="vm-out")
     ap.add_argument("--timeout", type=int, default=900, help="seconds to wait for the self-test")
     ap.add_argument("--memory", default="3G")
+    ap.add_argument("--safe", action="store_true", help="boot the second menu entry (safe graphics mode)")
     a = ap.parse_args()
 
-    out = os.path.abspath(os.path.join(a.out, a.firmware))
+    out = os.path.abspath(os.path.join(a.out, a.firmware + ("-safe" if a.safe else "")))
     os.makedirs(out, exist_ok=True)
     serial_log = os.path.join(out, "serial.log")
     mon = os.path.join(out, "monitor.sock")
@@ -61,12 +85,16 @@ def main():
         f.truncate(4 * 1024**3)  # sparse file, takes no real space
 
     kvm = os.access("/dev/kvm", os.R_OK | os.W_OK)
+    # Safe mode on UEFI draws on the picture set up by the firmware, as on a real laptop. With "std", GRUB
+    # uses its own Bochs driver behind the firmware's back and the picture is scrambled; no real unit has
+    # that card, so use one that GRUB leaves to the firmware.
+    graphics = ["-vga", "none", "-device", "virtio-vga"] if a.safe and a.firmware != "bios" else ["-vga", "std"]
     cmd = [
         "qemu-system-x86_64",
         "-machine", "q35,smm=on" if a.firmware == "uefi-secure" else "q35",
         "-accel", "kvm" if kvm else "tcg", "-cpu", "host" if kvm else "max",
         "-smp", "2", "-m", a.memory,
-        "-display", "none", "-vga", "std",
+        "-display", "none", *graphics,
         "-serial", f"file:{serial_log}",
         "-monitor", f"unix:{mon},server,nowait",
         "-nic", "user,model=e1000",
@@ -103,6 +131,9 @@ def main():
             elapsed = time.time() - start
             # Press Enter now and then during the first 90 s, in case the boot menu waits for a key.
             if elapsed >= next_key and elapsed < 90:
+                if a.safe:  # Home = first entry, Down = the one below it
+                    monitor(mon, "sendkey home")
+                    monitor(mon, "sendkey down")
                 monitor(mon, "sendkey ret")
                 next_key += 5
             if elapsed >= next_shot:  # a screenshot every 30 s, to see where a boot got stuck
@@ -124,23 +155,28 @@ def main():
         time.sleep(5)  # give the dashboard a moment to draw, then take a final screenshot
         monitor(mon, f"screendump {out}/screen-final.png -f png")
         time.sleep(1)
+        if result == "PASS" and a.safe and "PULSE-MODE safe" not in open(serial_log, errors="replace").read():
+            result, line = "FAIL", "the normal entry was booted instead of safe graphics mode"
+        if result == "PASS" and not dashboard_visible(mon, out):
+            result, line = "FAIL", "the dashboard runs but is not visible on the screen"
+            with open(f"{out}/screen-final.png", "rb") as f:  # readable from the log: base64 -d
+                print("screenshot:", base64.b64encode(f.read()).decode(), flush=True)
         if result == "PASS":
-            # The keyboard shortcut for the troubleshooting console: press it and see the console open.
-            monitor(mon, "sendkey ctrl-alt-f2")
-            vt = ""
-            for _ in range(75):
-                time.sleep(1)
-                try:
-                    vt = next((ln.strip() for ln in open(serial_log, errors="replace") if ln.startswith("PULSE-VT ")), "")
-                except OSError:
-                    pass
-                if vt:
-                    break
-            if vt:
-                monitor(mon, f"screendump {out}/screen-console.png -f png")
+            # The console shortcuts: the VM says which one it waits for, we press it.
+            vt, end = "", time.time() + 180
+            keys = {"PULSE-VT READY F2": "ctrl-alt-f2", "PULSE-VT READY C": "ctrl-alt-c"}
+            while time.time() < end and not vt:
+                time.sleep(2)
+                with open(serial_log, errors="replace") as f:
+                    lines = [ln.strip() for ln in f if ln.startswith("PULSE-VT ")]
+                vt = next((ln for ln in lines if ln.startswith(("PULSE-VT PASS", "PULSE-VT FAIL"))), "")
+                if lines and not vt and keys.get(lines[-1]):
+                    monitor(mon, "sendkey " + keys.pop(lines[-1]))
+                    time.sleep(2)
+                    monitor(mon, f"screendump {out}/screen-console.png -f png")
             print(f"[{a.firmware}] {vt or 'PULSE-VT FAIL no answer'}")
             if "PASS" not in vt:
-                result, line = "FAIL", vt or "Ctrl+Alt+F2 was not tested"
+                result, line = "FAIL", vt or "the console shortcuts were not tested"
     finally:
         monitor(mon, "quit")
         try:

@@ -3,6 +3,8 @@
 # Started by pulse-kiosk.service (no login), which restarts it if it is closed.
 # If the GPU driver fails (cage exits within a few seconds), the next attempt
 # falls back to software rendering, which works on any display, just slower.
+# Without any graphics driver (safe graphics mode) cage has nothing to draw on, so the dashboard
+# runs on a plain X server instead, which uses the picture area set up by the BIOS.
 
 STATE=/tmp/pulse-kiosk-failures
 FAILS=$(cat "$STATE" 2>/dev/null || echo 0)
@@ -13,29 +15,68 @@ while [ $i -lt 60 ] && ! curl -sf http://127.0.0.1:8080/api/battery >/dev/null; 
   sleep 0.5; i=$((i + 1))
 done
 
+# The graphics driver may still be loading.
+have_gpu() { ls /dev/dri/card* >/dev/null 2>&1; }
+i=0
+while [ $i -lt 10 ] && ! have_gpu && ! grep -qw nomodeset /proc/cmdline; do
+  sleep 0.5; i=$((i + 1))
+done
+
+# Running as root (no login), Chromium needs its own sandbox switched off.
 EXTRA=""
+[ "$(id -u)" = 0 ] && EXTRA="--no-sandbox"
+
+dashboard() {  # dashboard <command that starts the browser> [more browser options]
+  "$@" \
+    --kiosk --no-first-run --noerrdialogs \
+    --disable-session-crashed-bubble --disable-infobars --disable-translate \
+    --disable-features=TranslateUI,OverscrollHistoryNavigation \
+    --overscroll-history-navigation=0 --disable-pinch \
+    --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required \
+    --touch-events=enabled --password-store=basic \
+    --user-data-dir=/tmp/pulse-chromium $EXTRA \
+    http://127.0.0.1:8080/
+}
+
+if ! have_gpu; then
+  echo "no graphics driver: using the basic display"
+  export XDG_SESSION_TYPE=x11
+  Xorg :0 vt1 -keeptty -nolisten tcp -s 0 -dpms -logfile /tmp/pulse-xorg.log &
+  XPID=$!
+  trap 'kill $XPID 2>/dev/null' EXIT TERM INT
+  i=0
+  while [ $i -lt 40 ] && [ ! -S /tmp/.X11-unix/X0 ]; do
+    kill -0 $XPID 2>/dev/null || break
+    sleep 0.5; i=$((i + 1))
+  done
+  if ! kill -0 $XPID 2>/dev/null; then
+    echo "the basic display did not start:"; tail -n 25 /tmp/pulse-xorg.log
+    sleep 3; exit 1
+  fi
+  export DISPLAY=:0
+  # There is no window manager here, so tell the browser how big the screen is.
+  size=$(xdpyinfo | sed -n 's/^ *dimensions: *\([0-9]*\)x\([0-9]*\) .*/\1,\2/p')
+  dashboard chromium --ozone-platform=x11 --disable-gpu --window-position=0,0 --window-size="${size:-1024,768}"
+  exit
+fi
+
+# Two quick failures: draw without the GPU.
 if [ "$FAILS" -ge 2 ]; then
   export WLR_RENDERER=pixman
-  EXTRA="--disable-gpu"
+  EXTRA="$EXTRA --disable-gpu"
 fi
 export WLR_NO_HARDWARE_CURSORS=1
 export XDG_SESSION_TYPE=wayland
 
-# Running as root (no login), Chromium needs its own sandbox switched off.
-[ "$(id -u)" = 0 ] && EXTRA="$EXTRA --no-sandbox"
-
 START=$(date +%s)
-cage -s -- chromium \
-  --kiosk --ozone-platform=wayland --no-first-run --noerrdialogs \
-  --disable-session-crashed-bubble --disable-infobars --disable-translate \
-  --disable-features=TranslateUI,OverscrollHistoryNavigation \
-  --overscroll-history-navigation=0 --disable-pinch \
-  --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required \
-  --touch-events=enabled --password-store=basic \
-  --user-data-dir=/tmp/pulse-chromium $EXTRA \
-  http://127.0.0.1:8080/
+# cage draws its own pointer in the middle of the screen until a mouse moves, which never happens on a
+# touch unit. Give cage an invisible pointer; the browser shows the normal one when a mouse moves.
+XCURSOR_PATH=/usr/share/pulse-cursor
+export XCURSOR_PATH
+dashboard cage -s -- env -u XCURSOR_PATH chromium --ozone-platform=wayland
 
-if [ $(( $(date +%s) - START )) -lt 8 ]; then
+# cage waits 10 s for a display before it gives up, so count anything below 15 s as a failed start.
+if [ $(( $(date +%s) - START )) -lt 15 ]; then
   echo $((FAILS + 1)) > "$STATE"
 else
   echo 0 > "$STATE"

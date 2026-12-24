@@ -6,7 +6,8 @@ for base in . binary; do
   for f in "$base"/boot/grub/*.cfg "$base"/isolinux/*.cfg "$base"/boot/grub/*/*.cfg; do
     [ -f "$f" ] || continue
     if grep -q "Live system" "$f"; then
-      sed -i 's/Live system/Pulse by Sahil Patel/g' "$f"
+      sed -i -e 's/Live system (amd64 fail-safe mode)/Pulse - safe graphics mode (if the screen stays black)/g' \
+             -e 's/Live system (amd64)/Pulse by Sahil Patel/g' -e 's/Live system/Pulse by Sahil Patel/g' "$f"
       echo "branding: renamed boot menu entries in $f"
     fi
   done

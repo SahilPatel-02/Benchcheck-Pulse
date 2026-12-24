@@ -2,7 +2,7 @@
 'use strict';
 
 const S = {
-  summary: null, profile: null, storage: null,
+  summary: null, profile: null, storage: null, locks: null,
   results: {},                       // tileKey -> {status, summary, label}
   parts: [],                         // parts with QR labels: {part, pn, sn, auto}
   jobs: {},                          // 'memory' | 'cpu' | 'selftest:sda' | 'scan:sda' -> latest job state
@@ -14,9 +14,10 @@ const TILE_LABELS = {
   battery: 'Battery', storage: 'Storage', memory: 'Memory', cpu: 'Processor & cooling',
   keyboard: 'Keyboard', kbdlight: 'Keyboard light', trackpad: 'Trackpad', touch: 'Touch & pen',
   screen: 'Screen', camera: 'Camera', audio: 'Sound', ports: 'Ports', radios: 'Wireless',
-  system: 'System details', parts: 'Parts & QR labels',
+  locks: 'Locks & MDM', system: 'System details', parts: 'Parts & QR labels',
 };
 const GROUPS = [
+  ['First check', ['locks']],
   ['Power & storage', ['battery', 'storage', 'memory', 'cpu']],
   ['Input', ['keyboard', 'kbdlight', 'trackpad', 'touch']],
   ['Display & sound', ['screen', 'camera', 'audio']],
@@ -38,11 +39,15 @@ const ICONS = {                                      // simple 24x24 line icons
   audio: '<path d="M4 9v6h4l5 4V5L8 9H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
   ports: '<path d="M12 3v12M8 7l4-4 4 4M5 21h14M8 21v-3h8v3"/>',
   radios: '<path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01M2 9a14.5 14.5 0 0 1 20 0"/>',
+  locks: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3M12 15v2"/>',
   system: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20M9 16v4M15 16v4"/>',
   parts: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z"/>',
 };
 const icon = (key) => h('span', { class: 'ico', html: `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[key] || ''}</svg>` });
 const memoryLabel = (m) => `${m.installed_gb || m.total_gb} GB`;      // what is fitted, not what Linux can use
+const driveType = (d) => (/nvme/.test(d.device) ? 'NVMe SSD' : /mmcblk/.test(d.device) ? 'Built-in flash (eMMC)' : d.transport === 'sata' || d.transport === 'ata' ? 'SATA drive' : 'Drive');
+const driveName = (d, i) => `Drive ${i + 1} · ${driveType(d)}`;
+const batteryName = (i, n) => (n > 1 ? `Battery ${i + 1}` : 'Battery');
 const shortCpu = (m) => String(m || '').replace(/\((R|TM|tm|r)\)/g, '').replace(/\s*(CPU|Processor)\b/gi, '').replace(/\s*@.*$/, '').replace(/\s+/g, ' ').trim();
 // which detected input kind makes a tile "present"
 const TILE_DEVICE = { keyboard: 'keyboard', trackpad: 'touchpad', touch: 'touchscreen' };
@@ -151,16 +156,24 @@ function autoState(key) {
     case 'storage': {
       if (!S.storage) return { status: 'untested', lines: 'Reading drives…' };
       const ds = S.storage.drives;
-      if (!ds.length) return { status: 'warn', lines: 'No drive found. Tap to see why' };
+      if (!ds.length) return { status: 'warn', lines: S.storage.hidden ? 'Hidden by a BIOS setting. Tap to fix' : 'No drive found. Tap to see why' };
       const order = { bad: 3, warn: 2, unknown: 1, good: 0 };
       const worst = ds.reduce((a, d) => (order[d.verdict] > order[a] ? d.verdict : a), 'good');
       const busy = Object.entries(S.jobs).filter(([k, j]) => k.includes(':') && j.status === 'running')
-        .map(([k, j]) => `\n${k.split(':')[0] === 'scan' ? 'Scanning' : 'Testing'} ${j.target}: ${j.progress}%`).join('');
+        .map(([k, j]) => `\n${k.split(':')[0] === 'scan' ? 'Scanning' : 'Testing'} drive: ${j.progress}%`).join('');
       return { status: { good: 'pass', warn: 'warn', bad: 'fail', unknown: 'warn' }[worst],
         lines: ds.map((d) => `${/\d\s?(GB|TB)/i.test(d.model || '') ? '' : (d.size || '') + ' '}${d.model || d.device} · ${({ good: 'Healthy', warn: 'Check', bad: 'FAILING', unknown: 'Health unknown' })[d.verdict]}`.trim() + (d.verdict !== 'good' && (d.reasons?.[0] || d.error) ? `\n${d.reasons?.[0] || d.error}` : '')).join('\n') + busy };
     }
     case 'memory': return jobState('memory', `${memoryLabel(sm.system.memory)} installed`);
     case 'cpu': return jobState('cpu', `${shortCpu(sm.system.cpu.model)}`);
+    case 'locks': {
+      const l = S.locks;
+      if (!l) return { status: 'untested', lines: 'Looking for company locks…' };
+      const tags = l.tags || [], pick = (st) => tags.filter((t) => t.state === st).map((t) => t.label);
+      const first = { none: ['No signs of a lock found'], unknown: ['Could not check for MDM'] }[l.verdict] || [];
+      const lines = [...first, ...pick('bad'), ...pick('warn')].slice(0, 2).join('\n');
+      return { status: { locked: 'fail', none: 'untested' }[l.verdict] || 'warn', lines: lines || 'Tap to see the result' };
+    }
     case 'kbdlight': return { status: 'untested', lines: sm.leds.keyboard.length ? 'Backlight levels' : 'Test with the Fn key' };
     case 'screen': return { status: 'untested', lines: (sm.system.displays || []).map((d) => d.resolution).filter(Boolean).join(' · ') || 'Colours, burn-in, defects' };
     case 'camera': return { status: 'untested', lines: 'Live preview' };
@@ -207,14 +220,18 @@ function renderHero() {
   ];
   const keys = GROUPS.flatMap(([, k]) => k).filter((k) => tileVisible(k) && !INFO_TILES.has(k));
   const done = keys.filter((k) => S.results[k]), failed = keys.filter((k) => S.results[k]?.status === 'fail');
+  const next = keys.find((k) => !S.results[k] && autoState(k).status !== 'na');     // the guided order
   const passed = done.filter((k) => S.results[k].status !== 'fail');
   const model = `${d.sys_vendor || ''} ${d.product_name || ''}`.trim();
   hero.replaceChildren(
-    h('div', { class: 'unit' }, h('h1', {}, model || 'Unknown unit'), d.product_serial ? h('span', { class: 'sn' }, `S/N ${d.product_serial}`) : null),
+    h('div', { class: 'unit' }, h('h1', {}, model || 'Unknown unit'), d.product_serial ? h('span', { class: 'sn' }, `S/N ${d.product_serial}`) : null,
+      { locked: h('span', { class: 'lockflag' }, 'Company lock found'), managed: h('span', { class: 'lockflag maybe' }, 'Managed by a company') }[S.locks?.verdict] || null),
     h('div', { class: 'specs' }, specs.map(([k, v]) => h('div', { class: 'spec' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v)))),
     h('div', { class: 'prog' }, h('div', { class: 'big' }, `${done.length}`, h('small', {}, ` of ${keys.length} checked`)),
       h('div', { class: 'meter2' }, h('i', { class: 'p', style: `width:${keys.length ? passed.length / keys.length * 100 : 0}%` }), h('i', { class: 'f', style: `width:${keys.length ? failed.length / keys.length * 100 : 0}%` })),
-      h('div', { class: 'sub' }, failed.length ? `${failed.length} failed` : done.length ? 'No failures so far' : 'Tap a tile to start')));
+next ? h('button', { class: 'primary next', onclick: () => TESTS[next]() }, `Next: ${TILE_LABELS[next]}`)
+        : h('button', { class: 'primary next', onclick: () => TESTS.grade() }, 'All checked: Grade & Save'),
+      failed.length ? h('div', { class: 'sub bad' }, `Failed: ${failed.map((k) => TILE_LABELS[k]).join(', ')}`) : null));
 }
 
 // Auto tiles also feed the report, unless the tech overrode them.
@@ -269,9 +286,16 @@ async function loadSummary() {
   renderTiles();
 }
 
+async function loadLocks(fresh = false) {
+  try { S.locks = await api('/api/locks' + (fresh ? '?fresh=true' : '')); }
+  catch (_) { S.locks = { verdict: 'unknown', findings: [], windows: [], notes: [], problems: ['The check did not finish.'] }; }
+  if (!modalStack.length) renderTiles();
+}
+
 async function init() {
   try { await loadSummary(); } catch (e) { $('#hero').replaceChildren(h('div', { class: 'unit' }, h('h1', {}, 'The test program is not responding'), h('span', { class: 'sn' }, e.message))); return; }
   api('/api/storage').then((s) => { S.storage = s; renderTiles(); }).catch(() => { S.storage = { drives: [] }; renderTiles(); });
+  loadLocks();
   setInterval(async () => {                         // battery charge/AC state changes
     try { S.summary.battery = await api('/api/battery'); if (!modalStack.length) renderTiles(); } catch (_) {}
   }, 10000);
@@ -280,11 +304,22 @@ async function init() {
 $('#btn-rescan').onclick = async () => {
   S.summary.inputs = await api('/api/inputs');
   S.summary.battery = await api('/api/battery');
+  S.storage = null; renderTiles();                    // drives are read again too
+  try { S.storage = await api('/api/storage'); } catch (_) { S.storage = { drives: [] }; }
   renderTiles();
 };
-$('#btn-console').onclick = () => api('/api/console', { method: 'POST' }).catch(() => {});
 $('#btn-grade').onclick = () => TESTS.grade();
 $('#btn-off').onclick = () => { if (confirm('Shut down this unit?')) api('/api/power/poweroff', { method: 'POST' }); };
 $('#btn-reboot').onclick = () => { if (confirm('Reboot this unit?')) api('/api/power/reboot', { method: 'POST' }); };
+// The pointer shows only while a mouse or touchpad moves, so touch units have no arrow in the way.
+let pointerTimer = 0;
+document.documentElement.classList.add('nopointer');
+addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse' || (!e.movementX && !e.movementY)) return;
+  document.documentElement.classList.remove('nopointer');
+  clearTimeout(pointerTimer);
+  pointerTimer = setTimeout(() => document.documentElement.classList.add('nopointer'), 5000);
+}, true);
+addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') document.documentElement.classList.add('nopointer'); }, true);
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 init();

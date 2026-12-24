@@ -86,3 +86,9 @@ def test_no_drive_hint_names_raid_mode():
     from backend.probes.storage import no_drive_hint
     assert "AHCI" in no_drive_hint(["RAID bus controller [0104]: Intel Corporation Volume Management Device"])
     assert "no storage controller" in no_drive_hint([]).lower()
+
+
+def test_drive_hidden_by_raid_mode_is_named_from_the_kernel_log():
+    from backend.probes.storage import no_drive_hint
+    log = "ahci 0000:00:17.0: Found 1 remapped NVMe devices.\nahci 0000:00:17.0: Switch your BIOS from RAID to AHCI mode to use them"
+    assert "AHCI/NVMe" in no_drive_hint(["SATA controller [0106]"], log)

@@ -1,15 +1,10 @@
-"""Wi-Fi, Bluetooth, WWAN (LTE) and GPS checks."""
-import glob
+"""Wi-Fi, Bluetooth, WWAN (LTE) and wired network checks."""
 import json
+import os
 import re
 import time
 
-from ..util import exists, listdir, read, run
-
-try:
-    import serial  # pyserial
-except ImportError:
-    serial = None
+from ..util import exists, listdir, p, read, read_int, run
 
 
 def rfkill():
@@ -21,20 +16,58 @@ def rfkill():
     return out
 
 
+# A mobile data modem also shows up as a "network card" and can claim a link with no cable at all.
+MODEM_DRIVERS = {"cdc_mbim", "qmi_wwan", "huawei_cdc_ncm", "sierra_net", "cdc_ether", "cdc_ncm", "rndis_host", "ipheth",
+                 "mtk_t7xx", "iosm", "mhi_net", "thunderbolt-net"}
+_chip_names = {}
+
+
+def _link_name(path):
+    try:
+        return os.path.basename(os.readlink(p(path)))
+    except OSError:
+        return ""
+
+
+def _is_wifi(n):
+    base = f"/sys/class/net/{n}"
+    return exists(f"{base}/wireless") or exists(f"{base}/phy80211") or "DEVTYPE=wlan" in (read(f"{base}/uevent", "") or "")
+
+
+def _chip_name(n):
+    if n not in _chip_names:
+        _, out, _ = run(["udevadm", "info", "-q", "property", "-p", f"/sys/class/net/{n}"], timeout=5)
+        props = dict(l.split("=", 1) for l in (out or "").splitlines() if "=" in l)
+        maker = re.split(r" (?:Corp|Co\.|Semi|Inc|Ltd)", props.get("ID_VENDOR_FROM_DATABASE", ""))[0]
+        name = f"{maker} {props.get('ID_MODEL_FROM_DATABASE', '')}".strip()
+        if name:  # may not be known yet right after the adapter was plugged in
+            _chip_names[n] = name
+        return name
+    return _chip_names[n]
+
+
 def ethernet():
-    """Wired ports and whether a cable link is up (plug a live network cable in to test)."""
+    """Real network sockets, the chip behind each, and whether a cable link is up."""
     out = []
     for n in listdir("/sys/class/net"):
-        if not exists(f"/sys/class/net/{n}/device") or exists(f"/sys/class/net/{n}/wireless"):
+        base = f"/sys/class/net/{n}"
+        driver = _link_name(f"{base}/device/driver")
+        if (not exists(f"{base}/device") or _is_wifi(n) or n.startswith("ww") or driver in MODEM_DRIVERS
+                or "DEVTYPE=" in (read(f"{base}/uevent", "") or "") or read(f"{base}/type", "1") != "1"):
             continue
-        run(["ip", "link", "set", n, "up"])
-        out.append({"name": n, "link": read(f"/sys/class/net/{n}/carrier") == "1",
-                    "speed_mbps": read(f"/sys/class/net/{n}/speed"), "mac": read(f"/sys/class/net/{n}/address", "")})
+        if not int(read(f"{base}/flags", "0x0") or "0x0", 16) & 1:  # not switched on yet
+            run(["ip", "link", "set", n, "up"])
+        speed = read_int(f"{base}/speed", 0) or 0
+        # Both must agree: some drivers report a link before they know it.
+        link = read(f"{base}/carrier") == "1" and speed > 0
+        out.append({"name": n, "link": link, "speed_mbps": speed if link else None, "chip": _chip_name(n),
+                    "usb": _link_name(f"{base}/device/subsystem") == "usb", "mac": read(f"{base}/address", "")})
+    out.sort(key=lambda e: e["usb"])  # the unit's own socket first
     return {"ok": any(e["link"] for e in out), "ports": out}
 
 
 def wifi_interfaces():
-    return [n for n in listdir("/sys/class/net") if exists(f"/sys/class/net/{n}/wireless")]
+    return [n for n in listdir("/sys/class/net") if _is_wifi(n)]
 
 
 def parse_iw_scan(text: str):
@@ -115,42 +148,3 @@ def wwan():
             "operator": s.get("operator-name", ""),
         })
     return {"ok": bool(modems), "modems": modems}
-
-
-def _nmea_summary(lines):
-    fix, sats = False, 0
-    for l in lines:
-        f = l.split(",")
-        if l[3:6] == "GGA" and len(f) > 7:
-            fix = fix or (f[6] not in ("", "0"))
-            sats = max(sats, int(f[7]) if f[7].isdigit() else 0)
-        if l[3:6] == "GSV" and len(f) > 3 and f[3].isdigit():
-            sats = max(sats, int(f[3]))
-    return fix, sats
-
-
-def gps():
-    """Looks for NMEA sentences on serial/USB ports (dedicated GPS or the modem's GPS port)."""
-    if serial is None:
-        return {"ok": False, "error": "pyserial not installed"}
-    ports = sorted(set(glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyS[0-9]")))
-    deadline = time.time() + 30
-    for port in ports:
-        for baud in (9600, 4800):
-            if time.time() > deadline:
-                break
-            try:
-                with serial.Serial(port, baud, timeout=0.5) as s:
-                    lines, end = [], time.time() + 2.5
-                    while time.time() < end:
-                        l = s.readline().decode("ascii", "ignore").strip()
-                        if l.startswith("$G") or l.startswith("$B"):
-                            lines.append(l)
-                    if lines:
-                        fix, sats = _nmea_summary(lines)
-                        return {"ok": True, "port": port, "baud": baud, "fix": fix, "satellites": sats,
-                                "sample": lines[:5],
-                                "note": "" if fix else "GPS receiver answers. A fix needs sky view, usually by a window or outside."}
-            except (OSError, serial.SerialException):
-                break
-    return {"ok": False, "error": "No GPS data found on serial/USB ports", "ports_checked": ports}

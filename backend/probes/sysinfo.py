@@ -74,6 +74,13 @@ def memory():
     return {"total_gb": round(total_kb / 1024 / 1024, 1), "installed_gb": installed or None, "modules": modules}
 
 
+def clean_gpu(name: str) -> str:
+    """'Intel Corporation UHD Graphics [8086:9bc4] (rev 05)' -> 'Intel UHD Graphics'."""
+    name = re.sub(r"\s*\[[0-9a-f]{4}(:[0-9a-f]{4})?\]|\s*\(rev \w+\)", "", name)
+    name = re.sub(r"\s+(Corporation|Inc\.|Co\.)(?=\s|$)", "", name)
+    return re.sub(r"\s+", " ", name).strip()
+
+
 def gpu():
     _, out, _ = run(["lspci", "-mm"])
     gpus = []
@@ -83,7 +90,7 @@ def gpu():
         except ValueError:
             continue
         if len(f) >= 4 and any(x in f[1] for x in ("VGA", "3D", "Display")):
-            gpus.append(f"{f[2]} {f[3]}")
+            gpus.append(clean_gpu(f"{f[2]} {f[3]}"))
     return gpus
 
 
