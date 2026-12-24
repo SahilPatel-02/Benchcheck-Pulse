@@ -19,21 +19,24 @@ TESTS.system = () => {
 
 // ---------------- Company locks: MDM, Autopilot, Absolute ----------------
 const LOCK_TEXT = {
-  locked: ['bad', 'Strong signs of a lock. Do not sell this unit until the company has released it.'],
-  managed: ['warnc', 'The old Windows was managed by a company. It may still be registered to them.'],
-  none: ['', 'No signs found on this unit. This does not prove it is free.'],
-  unknown: ['warnc', 'This unit could not be checked from here.'],
+  locked: ['bad', 'Lock found', 'This unit is set up as company property. Expect it to ask for that company\u2019s sign-in after a reinstall. Do not sell it until the company has released it.'],
+  managed: ['warnc', 'Company management found', 'The Windows on this drive is managed by a company. The unit may still be registered to them, so confirm it below.'],
+  none: ['', 'No lock found on this unit', 'Windows was read and has no signs of a company. Microsoft can still have it on a list, so confirm it below.'],
+  unknown: ['warnc', 'Could not check', 'Nothing on the drive could be read, so this says nothing about a lock. Confirm it below.'],
 };
 TESTS.locks = () => {
   const body = h('div');
   const draw = () => {
     const l = S.locks;
     if (!l) { body.replaceChildren(h('p', { class: 'muted' }, 'Reading the drive…')); return; }
-    const [cls, text] = LOCK_TEXT[l.verdict] || LOCK_TEXT.unknown;
+    const [cls, title, text] = LOCK_TEXT[l.verdict] || LOCK_TEXT.unknown;
+    const bios = l.bios || {}, yesNo = (v) => (v == null ? 'the BIOS does not say' : v ? h('b', { class: 'warnc' }, 'Set. Ask the seller for it') : 'Not set');
     body.replaceChildren(...[
-      h('p', {}, h('b', { class: cls }, text)),
+      h('div', { class: 'lockhead ' + (cls || 'plain') }, h('b', {}, title), h('div', {}, text)),
       l.findings.length ? kv(l.findings.map((f) => [f.title, f.detail || 'Found'])) : null,
       l.windows.length ? h('p', { class: 'muted' }, `Windows read: ${l.windows.join(', ')}`) : null,
+      h('div', { class: 'section' }, h('h4', {}, 'BIOS'), kv([['Setup password', yesNo(bios.admin)], ['Start-up password', yesNo(bios.power_on)],
+        bios.absolute && ['Absolute (Computrace) setting', bios.absolute.replace(/([a-z])([A-Z])/g, '$1 $2')]].filter(Boolean))),
       ...[...l.problems, ...l.notes].map((t) => h('p', { class: 'muted' }, t)),
       h('div', { class: 'section' }, h('h4', {}, 'Confirm in Windows setup'),
         h('p', {}, 'Microsoft keeps the Autopilot list, not the unit. After the unit is wiped, install Windows Pro, connect to the internet during setup and look at the sign-in page.'),
@@ -575,7 +578,7 @@ TESTS.camera = async () => {
     tmp.getTracks().forEach((t) => t.stop());
   } catch (_) {}
   cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
-  if (!cams.length) { info.textContent = 'No camera detected.'; return; }
+  if (!cams.length) { info.textContent = 'No camera that works in Pulse was found.'; video.remove(); return; }
   cams.forEach((c, n) => list.append(h('button', { onclick: () => start(c.deviceId) }, camName(c, n))));
   start(cams[0].deviceId);
 };

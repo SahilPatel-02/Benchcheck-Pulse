@@ -17,11 +17,12 @@ const TILE_LABELS = {
   locks: 'Locks & MDM', system: 'System details', parts: 'Parts & QR labels',
 };
 const GROUPS = [
+  ['First check', ['locks']],
   ['Power & storage', ['battery', 'storage', 'memory', 'cpu']],
   ['Input', ['keyboard', 'kbdlight', 'trackpad', 'touch']],
   ['Display & sound', ['screen', 'camera', 'audio']],
   ['Connections', ['ports', 'radios']],
-  ['Unit', ['locks', 'system', 'parts']],
+  ['Unit', ['system', 'parts']],
 ];
 const INFO_TILES = new Set(['system', 'parts']);     // records, not pass/fail tests
 const ICONS = {                                      // simple 24x24 line icons
@@ -169,9 +170,9 @@ function autoState(key) {
       const l = S.locks;
       if (!l) return { status: 'untested', lines: 'Looking for company locks…' };
       const seen = l.findings.map((f) => f.title + (f.detail ? `: ${f.detail}` : '')).join('\n');
-      if (l.verdict === 'locked') return { status: 'fail', lines: seen };
-      if (l.verdict === 'managed') return { status: 'warn', lines: seen };
-      if (l.verdict === 'none') return { status: 'untested', lines: 'No local signs found. Confirm in Windows setup' };
+      if (l.verdict === 'locked') return { status: 'fail', lines: `Lock found\n${seen}` };
+      if (l.verdict === 'managed') return { status: 'warn', lines: `Managed by a company\n${seen}` };
+      if (l.verdict === 'none') return { status: 'untested', lines: 'No lock found here. Confirm in Windows setup' };
       return { status: 'warn', lines: 'Could not check. Confirm in Windows setup' };
     }
     case 'kbdlight': return { status: 'untested', lines: sm.leds.keyboard.length ? 'Backlight levels' : 'Test with the Fn key' };
@@ -224,7 +225,8 @@ function renderHero() {
   const passed = done.filter((k) => S.results[k].status !== 'fail');
   const model = `${d.sys_vendor || ''} ${d.product_name || ''}`.trim();
   hero.replaceChildren(
-    h('div', { class: 'unit' }, h('h1', {}, model || 'Unknown unit'), d.product_serial ? h('span', { class: 'sn' }, `S/N ${d.product_serial}`) : null),
+    h('div', { class: 'unit' }, h('h1', {}, model || 'Unknown unit'), d.product_serial ? h('span', { class: 'sn' }, `S/N ${d.product_serial}`) : null,
+      { locked: h('span', { class: 'lockflag' }, 'Company lock found'), managed: h('span', { class: 'lockflag maybe' }, 'Managed by a company') }[S.locks?.verdict] || null),
     h('div', { class: 'specs' }, specs.map(([k, v]) => h('div', { class: 'spec' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v)))),
     h('div', { class: 'prog' }, h('div', { class: 'big' }, `${done.length}`, h('small', {}, ` of ${keys.length} checked`)),
       h('div', { class: 'meter2' }, h('i', { class: 'p', style: `width:${keys.length ? passed.length / keys.length * 100 : 0}%` }), h('i', { class: 'f', style: `width:${keys.length ? failed.length / keys.length * 100 : 0}%` })),

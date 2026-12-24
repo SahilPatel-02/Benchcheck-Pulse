@@ -38,6 +38,9 @@ for name in ("default", "left_ptr"):
         f.write(head + image)
 PY
 
+# The lock check cannot read Windows without this module: stop the build if it is missing.
+python3 -c 'import hivex'
+
 # Keep the image small.
 rm -rf /usr/share/doc/* /usr/share/man/* /var/cache/apt/archives/*.deb
 find /opt/pulse -name '__pycache__' -prune -exec rm -rf {} +

@@ -29,3 +29,13 @@ to the `LOGS` folder on the PULSEREPORT drive, *Restart dashboard* reloads the s
 | Storage: "No drive found" | Reseat the drive, try a known-good one. |
 | No sound | Troubleshoot, then Restart next to *Sound system*. |
 | Black screen after the boot menu | Restart and choose safe graphics mode. |
+
+## What the readings are based on
+
+| Reading | Where it comes from |
+|---|---|
+| Locks & MDM | The registry of the Windows on the drive (opened read-only), plus what the BIOS says about passwords and Absolute. Microsoft keeps the Autopilot list itself, so only Windows setup with internet proves that a unit is free. A BitLocker or wiped drive cannot be read. |
+| Ethernet | Only real network sockets. Modems and Wi-Fi are left out. "Cable link" needs both a carrier and a speed from the network chip, which is named next to it. |
+| GPS | Data sent by the GPS chip or the modem, with its checksum verified. Never from Wi-Fi. |
+| Battery | The battery's own chip. "Not reported" means that this battery does not tell. |
+| Rear camera on some tablets | A sensor wired to the Intel imaging chip. Only the Windows driver can show its picture, so test it with the Windows Camera app. |

@@ -19,7 +19,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from ..util import exists, p, run
+from ..util import exists, p, read, run
 from .storage import list_disks
 
 READER = str(Path(__file__).with_name("hive_reader.py"))
@@ -276,6 +276,30 @@ def wpbt():
     return re.sub(r"[^ -~]", "", header[10:24].decode("ascii", "replace")).strip()
 
 
+def parse_bios_passwords(text):
+    """'dmidecode -t 24' -> {'admin': True/False/None, 'power_on': ...}. None = the BIOS does not say."""
+    def state(label):
+        m = re.search(rf"{label} Password Status:\s*(\w+)", text or "")
+        return {"Enabled": True, "Disabled": False}.get(m.group(1)) if m else None
+    return {"admin": state("Administrator"), "power_on": state("Power-On")}
+
+
+def bios():
+    """BIOS setup password and the Absolute switch, as far as the BIOS tells Linux.
+
+    Dell and Lenovo have their own interface, which is more reliable than the general table.
+    """
+    out = {**parse_bios_passwords(run(["dmidecode", "-t", "24"])[1]), "absolute": ""}
+    base = "/sys/class/firmware-attributes"
+    for maker, admin, attr in (("dell-wmi-sysman", "Admin", "Absolute"),
+                               ("thinklmi", "Admin", "AbsolutePersistenceModuleActivation")):
+        enabled = read(f"{base}/{maker}/authentication/{admin}/is_enabled")
+        if enabled in ("0", "1"):
+            out["admin"] = enabled == "1"
+        out["absolute"] = out["absolute"] or read(f"{base}/{maker}/attributes/{attr}/current_value", "") or ""
+    return out
+
+
 def collect():
     findings, windows, problems, notes = [], [], [], []
     parts = partitions()
@@ -304,4 +328,4 @@ def collect():
         notes.append("The BIOS can start its own program in Windows (WPBT table" + (f", {vendor}" if vendor else "") +
                      "). Look in the BIOS setup under Security for Absolute / Computrace.")
     return {"verdict": decide(findings, windows, problems), "findings": findings, "windows": windows,
-            "problems": problems, "notes": notes}
+            "problems": problems, "notes": notes, "bios": bios()}

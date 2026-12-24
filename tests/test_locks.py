@@ -103,3 +103,12 @@ def test_locks_api_and_report(sysroot, tmp_path, monkeypatch):
         saved = c.post("/api/report", json={"results": {}, "grade": {}}).json()["file"]
     app_module._cache.clear()
     assert "COULD NOT CHECK" in (tmp_path / "R" / saved).read_text(encoding="utf-8")
+
+
+def test_bios_passwords(sysroot):
+    text = "Hardware Security\n\tPower-On Password Status: Disabled\n\tAdministrator Password Status: Enabled\n"
+    assert locks.parse_bios_passwords(text) == {"admin": True, "power_on": False}
+    assert locks.parse_bios_passwords("Administrator Password Status: Unknown") == {"admin": None, "power_on": None}
+    base = "/sys/class/firmware-attributes/dell-wmi-sysman"
+    sysroot({f"{base}/authentication/Admin/is_enabled": "0", f"{base}/attributes/Absolute/current_value": "PermanentlyDisabled"})
+    assert locks.bios()["admin"] is False and locks.bios()["absolute"] == "PermanentlyDisabled"
