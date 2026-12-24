@@ -12,7 +12,7 @@ from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
 from . import doctor, hotkeys, jobs, labels, profiles, report
-from .probes import (audio, battery, cameras, cpu_stress, disk_tests, gps, input_events, leds, memtest,  # noqa: F401
+from .probes import (audio, battery, cameras, cpu_stress, disk_tests, gps, input_events, leds, locks, memtest,  # noqa: F401
                      ports, radios, storage, sysinfo)
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
@@ -20,6 +20,7 @@ UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 app = FastAPI(title="Pulse")
 _ports = None
 _cache = {}
+_locks_lock = asyncio.Lock()
 
 
 @app.on_event("startup")
@@ -59,6 +60,15 @@ def get_battery():
 async def get_storage():
     _cache["storage"] = await asyncio.to_thread(storage.collect)
     return _cache["storage"]
+
+
+@app.get("/api/locks")
+async def get_locks(fresh: bool = False):
+    """Signs of MDM / Autopilot / Absolute. Read once, then kept; ?fresh=true reads the drive again."""
+    async with _locks_lock:              # two requests at once must not mount the drive twice
+        if fresh or "locks" not in _cache:
+            _cache["locks"] = await asyncio.to_thread(locks.collect)
+        return _cache["locks"]
 
 
 @app.get("/api/displays")
@@ -193,7 +203,7 @@ async def save_report(payload: dict = Body(...)):
     system = await asyncio.to_thread(_system)
     stor = _cache.get("storage") or await asyncio.to_thread(storage.collect)
     return await asyncio.to_thread(report.save, payload, system, battery.collect(), stor,
-                                   profiles.match(system["dmi"]))
+                                   profiles.match(system["dmi"]), await get_locks())
 
 
 # ---- QR labels for the unit's parts ----

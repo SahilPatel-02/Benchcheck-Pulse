@@ -76,4 +76,6 @@ modemmanager
 dosfstools
 exfatprogs
 ntfs-3g
+python3-hivex
+util-linux
 kbd

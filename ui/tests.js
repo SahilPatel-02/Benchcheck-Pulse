@@ -17,6 +17,39 @@ TESTS.system = () => {
   return ref;
 };
 
+// ---------------- Company locks: MDM, Autopilot, Absolute ----------------
+const LOCK_TEXT = {
+  locked: ['bad', 'Strong signs of a lock. Do not sell this unit until the company has released it.'],
+  managed: ['warnc', 'The old Windows was managed by a company. It may still be registered to them.'],
+  none: ['', 'No signs found on this unit. This does not prove it is free.'],
+  unknown: ['warnc', 'This unit could not be checked from here.'],
+};
+TESTS.locks = () => {
+  const body = h('div');
+  const draw = () => {
+    const l = S.locks;
+    if (!l) { body.replaceChildren(h('p', { class: 'muted' }, 'Reading the drive…')); return; }
+    const [cls, text] = LOCK_TEXT[l.verdict] || LOCK_TEXT.unknown;
+    body.replaceChildren(...[
+      h('p', {}, h('b', { class: cls }, text)),
+      l.findings.length ? kv(l.findings.map((f) => [f.title, f.detail || 'Found'])) : null,
+      l.windows.length ? h('p', { class: 'muted' }, `Windows read: ${l.windows.join(', ')}`) : null,
+      ...[...l.problems, ...l.notes].map((t) => h('p', { class: 'muted' }, t)),
+      h('div', { class: 'section' }, h('h4', {}, 'Confirm in Windows setup'),
+        h('p', {}, 'Microsoft keeps the Autopilot list, not the unit. After the unit is wiped, install Windows Pro, connect to the internet during setup and look at the sign-in page.'),
+        h('p', {}, 'It shows a company name or only accepts a work account: press ', h('b', {}, 'Locked'), '. It lets you set up for personal use: press ', h('b', {}, 'Setup was clean'), '.')),
+    ].filter(Boolean));
+  };
+  draw();
+  const ref = openModal({ title: 'Locks & MDM', body });
+  const again = h('button', { onclick: async () => { again.disabled = true; S.locks = null; draw(); await loadLocks(true); draw(); again.disabled = false; } }, 'Check again');
+  const set = (status, summary) => { setResult('locks', status, summary); ref.close(); };
+  ref.el.append(h('div', { class: 'mf' }, again, h('div', { class: 'grow' }),
+    h('button', { class: 'fail', onclick: () => set('fail', 'Locked to a company' + (S.locks?.findings.length ? ': ' + S.locks.findings.map((f) => f.detail || f.title).join(', ') : '')) }, 'Locked'),
+    h('button', { class: 'pass', onclick: () => set('pass', 'Windows setup with internet was clean') }, 'Setup was clean')));
+  if (!S.locks) { const t = setInterval(() => { if (S.locks || !ref.el.isConnected) { clearInterval(t); draw(); } }, 500); }
+};
+
 // ---------------- Parts and QR labels ----------------
 // Every part of the unit gets a QR code holding "P/N:<part number>-S/N:<serial number>".
 // Print the label sheet, stick the labels on the parts, and scan them later to fill the numbers in.

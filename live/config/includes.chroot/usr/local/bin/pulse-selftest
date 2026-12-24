@@ -26,6 +26,7 @@ check() {  # check <name> <path> <text that must appear in the answer>
 check page    /                   "<html"
 check summary /api/summary        '"dmi"'
 check storage /api/storage        'BCTEST01'          # the VM's fake internal NVMe drive
+check locks   /api/locks          '"verdict"'
 check report  /api/report/target  'PULSEREPORT'         # the stick's report partition was found
 
 # The long tests: start each one briefly and check that it finishes with a result.

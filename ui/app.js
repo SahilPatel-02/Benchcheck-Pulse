@@ -2,7 +2,7 @@
 'use strict';
 
 const S = {
-  summary: null, profile: null, storage: null,
+  summary: null, profile: null, storage: null, locks: null,
   results: {},                       // tileKey -> {status, summary, label}
   parts: [],                         // parts with QR labels: {part, pn, sn, auto}
   jobs: {},                          // 'memory' | 'cpu' | 'selftest:sda' | 'scan:sda' -> latest job state
@@ -14,14 +14,14 @@ const TILE_LABELS = {
   battery: 'Battery', storage: 'Storage', memory: 'Memory', cpu: 'Processor & cooling',
   keyboard: 'Keyboard', kbdlight: 'Keyboard light', trackpad: 'Trackpad', touch: 'Touch & pen',
   screen: 'Screen', camera: 'Camera', audio: 'Sound', ports: 'Ports', radios: 'Wireless',
-  system: 'System details', parts: 'Parts & QR labels',
+  locks: 'Locks & MDM', system: 'System details', parts: 'Parts & QR labels',
 };
 const GROUPS = [
   ['Power & storage', ['battery', 'storage', 'memory', 'cpu']],
   ['Input', ['keyboard', 'kbdlight', 'trackpad', 'touch']],
   ['Display & sound', ['screen', 'camera', 'audio']],
   ['Connections', ['ports', 'radios']],
-  ['Unit', ['system', 'parts']],
+  ['Unit', ['locks', 'system', 'parts']],
 ];
 const INFO_TILES = new Set(['system', 'parts']);     // records, not pass/fail tests
 const ICONS = {                                      // simple 24x24 line icons
@@ -38,6 +38,7 @@ const ICONS = {                                      // simple 24x24 line icons
   audio: '<path d="M4 9v6h4l5 4V5L8 9H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
   ports: '<path d="M12 3v12M8 7l4-4 4 4M5 21h14M8 21v-3h8v3"/>',
   radios: '<path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01M2 9a14.5 14.5 0 0 1 20 0"/>',
+  locks: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3M12 15v2"/>',
   system: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20M9 16v4M15 16v4"/>',
   parts: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z"/>',
 };
@@ -164,6 +165,15 @@ function autoState(key) {
     }
     case 'memory': return jobState('memory', `${memoryLabel(sm.system.memory)} installed`);
     case 'cpu': return jobState('cpu', `${shortCpu(sm.system.cpu.model)}`);
+    case 'locks': {
+      const l = S.locks;
+      if (!l) return { status: 'untested', lines: 'Looking for company locks…' };
+      const seen = l.findings.map((f) => f.title + (f.detail ? `: ${f.detail}` : '')).join('\n');
+      if (l.verdict === 'locked') return { status: 'fail', lines: seen };
+      if (l.verdict === 'managed') return { status: 'warn', lines: seen };
+      if (l.verdict === 'none') return { status: 'untested', lines: 'No local signs found. Confirm in Windows setup' };
+      return { status: 'warn', lines: 'Could not check. Confirm in Windows setup' };
+    }
     case 'kbdlight': return { status: 'untested', lines: sm.leds.keyboard.length ? 'Backlight levels' : 'Test with the Fn key' };
     case 'screen': return { status: 'untested', lines: (sm.system.displays || []).map((d) => d.resolution).filter(Boolean).join(' · ') || 'Colours, burn-in, defects' };
     case 'camera': return { status: 'untested', lines: 'Live preview' };
@@ -275,9 +285,16 @@ async function loadSummary() {
   renderTiles();
 }
 
+async function loadLocks(fresh = false) {
+  try { S.locks = await api('/api/locks' + (fresh ? '?fresh=true' : '')); }
+  catch (_) { S.locks = { verdict: 'unknown', findings: [], windows: [], notes: [], problems: ['The check did not finish.'] }; }
+  if (!modalStack.length) renderTiles();
+}
+
 async function init() {
   try { await loadSummary(); } catch (e) { $('#hero').replaceChildren(h('div', { class: 'unit' }, h('h1', {}, 'The test program is not responding'), h('span', { class: 'sn' }, e.message))); return; }
   api('/api/storage').then((s) => { S.storage = s; renderTiles(); }).catch(() => { S.storage = { drives: [] }; renderTiles(); });
+  loadLocks();
   setInterval(async () => {                         // battery charge/AC state changes
     try { S.summary.battery = await api('/api/battery'); if (!modalStack.length) renderTiles(); } catch (_) {}
   }, 10000);

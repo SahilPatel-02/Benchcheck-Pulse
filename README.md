@@ -16,6 +16,7 @@ What it checks:
 | SSD/HDD SMART health, hours, wear | Touchscreen dead zones, multi-touch, pen pressure |
 | Which input devices are fitted vs. expected | Screen colours, dead pixels, **burn-in** (grey screens), brightness |
 | RAM test (memtester on ~90% of free RAM, all cores) | Cameras, speakers left/right with volume, microphone with live level and playback |
+| **Company locks**: signs of MDM / Intune, Autopilot, Entra or domain join, Absolute (a hint, not proof) | Windows setup result: locked, or clean |
 | CPU stress test: temperature, clock speed, fan, throttling | Every USB port (with speed), Ethernet link, video out |
 | Drive self-test and read-only surface scan (bad / slow sectors) | Wi-Fi, Bluetooth, LTE modem/SIM, GPS |
 | **QR labels** for every part (unit, battery, RAM, drives, detachable keyboard…): `P/N:…-S/N:…`; scan them later to fill the numbers in | Screen: seven colours, four pictures, and moving colours that clear temporary burn |

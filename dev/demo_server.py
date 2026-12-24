@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import uvicorn  # noqa: E402
 
 from backend import app as appmod  # noqa: E402
-from backend.probes import audio, battery, cameras, gps, input_events, leds, ports, radios, storage, sysinfo  # noqa: E402
+from backend.probes import audio, battery, cameras, gps, input_events, leds, locks, ports, radios, storage, sysinfo  # noqa: E402
 
 DEMO_SYSTEM = {
     "dmi": {"sys_vendor": "Dell Inc.", "product_name": "Precision 3551", "product_version": "", "product_serial": "8KTTA82",
@@ -56,6 +56,9 @@ gps.check = lambda: {"ok": True, "receivers": [{"kind": "chip", "where": "Separa
                      "fix": True, "satellites": 19, "used": 9, "lat": 40.689247, "lon": -74.044502, "altitude_m": "12.4", "utc": "2026-01-01 12:00 UTC",
                      "systems": ["GPS 11", "GLONASS 8"], "best_signal": 41}]}
 cameras.collect = lambda: {"usb": ["Integrated Webcam"], "windows_only": {"sensors": ["OV8858"]}}
+locks.collect = lambda: {"verdict": "managed", "windows": ["Windows 11 Pro (build 22631)"], "problems": [], "notes": [],
+    "findings": [{"kind": "mdm", "strong": False, "title": "MDM enrollment (Microsoft Intune)", "detail": "contoso.com · enrollment.manage.microsoft.com"},
+                 {"kind": "entra", "strong": False, "title": "Joined to a company account (Entra ID / Azure AD)", "detail": "Contoso Ltd"}]}
 appmod._cache.clear()
 
 if __name__ == "__main__":
