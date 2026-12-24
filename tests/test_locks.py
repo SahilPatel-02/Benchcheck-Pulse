@@ -112,3 +112,35 @@ def test_bios_passwords(sysroot):
     base = "/sys/class/firmware-attributes/dell-wmi-sysman"
     sysroot({f"{base}/authentication/Admin/is_enabled": "0", f"{base}/attributes/Absolute/current_value": "PermanentlyDisabled"})
     assert locks.bios()["admin"] is False and locks.bios()["absolute"] == "PermanentlyDisabled"
+
+
+def _data(**kw):
+    d = {"findings": [], "windows": ["Windows 11 Pro"], "problems": [], "drive": True, "bitlocker": False, "unreadable": False,
+         "bios": {"admin": None, "power_on": None, "absolute": ""}, **kw}
+    d["verdict"] = locks.decide(d["findings"], d["windows"], d["problems"])
+    return d, {t["label"]: t["state"] for t in locks.make_tags(d)}, locks.next_step(d)
+
+
+def test_tags_and_next_step_for_a_clean_windows():
+    _, tags, step = _data(bios={"admin": True, "power_on": False, "absolute": ""})
+    assert tags["No MDM signs found"] == tags["No Autopilot signs found"] == tags["BitLocker off"] == "ok"
+    assert tags["BIOS password set"] == "warn"
+    assert "Looks good" in step["title"] and "BIOS password" in step["steps"][-1]
+
+
+def test_unread_drives_never_get_a_no_signs_tag():
+    for kw in ({"bitlocker": True}, {}, {"drive": False}, {"unreadable": True}):
+        _, tags, step = _data(windows=[], problems=["x"], **kw)
+        assert tags["MDM: could not check"] == "unknown" and not any("signs found" in t for t in tags)
+        assert step["steps"]
+    # Windows was read, but another partition was not: still not a clean result
+    _, tags, _ = _data(problems=["x"], bitlocker=True)
+    assert tags["BitLocker on"] == "warn" and tags["Autopilot: could not check"] == "unknown"
+
+
+def test_lock_tags_name_the_company():
+    found = [locks.finding("autopilot", True, "Windows Autopilot profile", "Registered to contoso.com"),
+             locks.finding("mdm", False, "MDM enrollment (Microsoft Intune)", "contoso.com · enrollment.example")]
+    d, tags, step = _data(findings=found)
+    assert tags["Autopilot found: contoso.com"] == "bad" and tags["MDM found: contoso.com"] == "warn"
+    assert d["verdict"] == "locked" and "Do not sell" in step["steps"][0]

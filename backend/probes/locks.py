@@ -300,23 +300,95 @@ def bios():
     return out
 
 
+def tag(state, label):
+    """state: bad (lock), warn (look at it), ok (checked, nothing seen), unknown (could not be checked)"""
+    return {"state": state, "label": label}
+
+
+def make_tags(d):
+    """Short labels for the technician. 'No signs found' is as far as the drive can go: never 'no lock'."""
+    checked = bool(d["windows"]) and not d["problems"]
+    out = []
+
+    def about(kinds, name):
+        hits = [f for f in d["findings"] if f["kind"] in kinds]
+        if hits:
+            company = next((f["detail"].split(" · ")[0].removeprefix("Registered to ") for f in hits if f["detail"]), "")
+            out.append(tag("bad" if any(f["strong"] for f in hits) else "warn", f"{name} found" + (f": {company}" if company else "")))
+        else:
+            out.append(tag("ok", f"No {name} signs found") if checked else tag("unknown", f"{name}: could not check"))
+
+    about(("mdm", "sccm"), "MDM")
+    about(("autopilot",), "Autopilot")
+    about(("entra", "domain"), "Company account")
+    if any(f["kind"] == "absolute" for f in d["findings"]):
+        out.append(tag("bad", "Absolute anti-theft found"))
+    elif checked:
+        out.append(tag("ok", "No Absolute agent found"))
+    if d["bitlocker"]:
+        out.append(tag("warn", "BitLocker on"))
+    elif d["drive"]:
+        out.append(tag("ok", "BitLocker off"))
+    if not d["drive"]:
+        out.append(tag("unknown", "No drive found"))
+    elif not d["windows"] and not d["bitlocker"] and not d["unreadable"]:
+        out.append(tag("unknown", "No Windows on the drive"))
+    if d["bios"]["admin"] is not None or d["bios"]["power_on"] is not None:
+        is_set = d["bios"]["admin"] or d["bios"]["power_on"]
+        out.append(tag("warn", "BIOS password set") if is_set else tag("ok", "No BIOS password"))
+    return out
+
+
+SETUP_CHECK = ("Install Windows 11 Pro, connect to the internet during setup, and look at the sign-in page. "
+               "A company name or 'work account only' means locked. Setup for personal use means it is free.")
+
+
+def next_step(d):
+    """What the technician should do now: {title, steps}."""
+    release = "Ask the seller or the company to remove this unit from their Intune, Autopilot and Absolute lists. Give them the serial number."
+    if d["verdict"] == "locked":
+        title, steps = "Set this unit aside", ["Do not sell it yet. Wiping the drive does not remove this lock.", release,
+                                               "When they confirm, check again: " + SETUP_CHECK]
+    elif d["verdict"] == "managed":
+        title, steps = "Ask the seller before you go on", [release, "Then make sure: " + SETUP_CHECK]
+    elif not d["drive"]:
+        title, steps = "Find the drive first", ["Open the Storage test. It says why no drive can be seen.", "Then press Check again here."]
+    elif d["bitlocker"]:
+        title, steps = "Check it in Windows setup", ["The drive is encrypted with BitLocker, so nobody can read it without the key. That is not a lock on the unit itself.",
+                                                      "If you do not need the data, reinstall Windows. That removes BitLocker.", SETUP_CHECK]
+    elif d["unreadable"]:
+        title, steps = "Check it in Windows setup", ["Windows on this drive could not be read completely, so the result is not certain.", SETUP_CHECK]
+    elif not d["windows"]:
+        title, steps = "Check it in Windows setup", ["The drive has no Windows, so there is nothing to read here.", SETUP_CHECK]
+    else:
+        title, steps = "Looks good. One last check before selling", ["Nothing on the unit points to a company.",
+                                                                    "Microsoft keeps its own online list that only Windows can ask. " + SETUP_CHECK]
+    if d["bios"]["admin"] or d["bios"]["power_on"]:
+        steps.append("A BIOS password is set. Ask the seller for it, because only they can remove it.")
+    return {"title": title, "steps": steps}
+
+
 def collect():
     findings, windows, problems, notes = [], [], [], []
+    encrypted = unreadable = False
     parts = partitions()
     for part in parts:
         fs = (part.get("fstype") or "").lower()
         if fs == "bitlocker":
-            problems.append(f"{part['name']} is locked with BitLocker, so its Windows cannot be read.")
+            encrypted = True
+            problems.append("The drive is encrypted with BitLocker, so its Windows cannot be read.")
         elif fs == "ntfs":
             with mounted_read_only(part["name"]) as root:
                 if root is None:
-                    problems.append(f"{part['name']} could not be opened.")
+                    unreadable = True
+                    problems.append("A Windows partition could not be opened.")
                     continue
                 name, found, problem = check_windows(root)
                 if name:
                     windows.append(name)
                 findings += [f for f in found if f not in findings]
                 if problem:
+                    unreadable = True
                     problems.append(problem)
     if not parts:
         problems.append("No internal drive was found.")
@@ -327,5 +399,6 @@ def collect():
     if vendor is not None:
         notes.append("The BIOS can start its own program in Windows (WPBT table" + (f", {vendor}" if vendor else "") +
                      "). Look in the BIOS setup under Security for Absolute / Computrace.")
-    return {"verdict": decide(findings, windows, problems), "findings": findings, "windows": windows,
-            "problems": problems, "notes": notes, "bios": bios()}
+    data = {"verdict": decide(findings, windows, problems), "findings": findings, "windows": windows,
+            "problems": problems, "notes": notes, "bios": bios(), "drive": bool(parts), "bitlocker": encrypted, "unreadable": unreadable}
+    return {**data, "tags": make_tags(data), "next": next_step(data)}

@@ -169,11 +169,10 @@ function autoState(key) {
     case 'locks': {
       const l = S.locks;
       if (!l) return { status: 'untested', lines: 'Looking for company locks…' };
-      const seen = l.findings.map((f) => f.title + (f.detail ? `: ${f.detail}` : '')).join('\n');
-      if (l.verdict === 'locked') return { status: 'fail', lines: `Lock found\n${seen}` };
-      if (l.verdict === 'managed') return { status: 'warn', lines: `Managed by a company\n${seen}` };
-      if (l.verdict === 'none') return { status: 'untested', lines: 'No lock found here. Confirm in Windows setup' };
-      return { status: 'warn', lines: 'Could not check. Confirm in Windows setup' };
+      const tags = l.tags || [], pick = (st) => tags.filter((t) => t.state === st).map((t) => t.label);
+      const first = { none: ['No signs of a lock found'], unknown: ['Could not check for MDM'] }[l.verdict] || [];
+      const lines = [...first, ...pick('bad'), ...pick('warn')].slice(0, 2).join('\n');
+      return { status: { locked: 'fail', none: 'untested' }[l.verdict] || 'warn', lines: lines || 'Tap to see the result' };
     }
     case 'kbdlight': return { status: 'untested', lines: sm.leds.keyboard.length ? 'Backlight levels' : 'Test with the Fn key' };
     case 'screen': return { status: 'untested', lines: (sm.system.displays || []).map((d) => d.resolution).filter(Boolean).join(' · ') || 'Colours, burn-in, defects' };

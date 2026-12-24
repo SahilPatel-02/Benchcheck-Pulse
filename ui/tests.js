@@ -17,38 +17,35 @@ TESTS.system = () => {
   return ref;
 };
 
-// ---------------- Company locks: MDM, Autopilot, Absolute ----------------
+// ---------------- Company locks: MDM, Autopilot, BitLocker, Absolute ----------------
 const LOCK_TEXT = {
-  locked: ['bad', 'Lock found', 'This unit is set up as company property. Expect it to ask for that company\u2019s sign-in after a reinstall. Do not sell it until the company has released it.'],
-  managed: ['warnc', 'Company management found', 'The Windows on this drive is managed by a company. The unit may still be registered to them, so confirm it below.'],
-  none: ['', 'No lock found on this unit', 'Windows was read and has no signs of a company. Microsoft can still have it on a list, so confirm it below.'],
-  unknown: ['warnc', 'Could not check', 'Nothing on the drive could be read, so this says nothing about a lock. Confirm it below.'],
+  locked: ['bad', 'Lock found'], managed: ['warnc', 'Company management found'],
+  none: ['good', 'No signs of a lock found'], unknown: ['warnc', 'Could not check for a lock'],
 };
+const lockTags = (l) => h('div', { class: 'ltags' }, (l.tags || []).map((t) => h('span', { class: 'ltag ' + t.state }, t.label)));
 TESTS.locks = () => {
   const body = h('div');
   const draw = () => {
     const l = S.locks;
     if (!l) { body.replaceChildren(h('p', { class: 'muted' }, 'Reading the drive…')); return; }
-    const [cls, title, text] = LOCK_TEXT[l.verdict] || LOCK_TEXT.unknown;
-    const bios = l.bios || {}, yesNo = (v) => (v == null ? 'the BIOS does not say' : v ? h('b', { class: 'warnc' }, 'Set. Ask the seller for it') : 'Not set');
+    const [cls, title] = LOCK_TEXT[l.verdict] || LOCK_TEXT.unknown;
+    const bios = l.bios || {}, serial = S.summary.system.dmi.product_serial;
+    const facts = [...l.findings.map((f) => [f.title, f.detail || 'Found']), l.windows.length && ['Windows on the drive', l.windows.join(', ')],
+      bios.absolute && ['Absolute (Computrace) setting in the BIOS', bios.absolute.replace(/([a-z])([A-Z])/g, '$1 $2')]].filter(Boolean);
     body.replaceChildren(...[
-      h('div', { class: 'lockhead ' + (cls || 'plain') }, h('b', {}, title), h('div', {}, text)),
-      l.findings.length ? kv(l.findings.map((f) => [f.title, f.detail || 'Found'])) : null,
-      l.windows.length ? h('p', { class: 'muted' }, `Windows read: ${l.windows.join(', ')}`) : null,
-      h('div', { class: 'section' }, h('h4', {}, 'BIOS'), kv([['Setup password', yesNo(bios.admin)], ['Start-up password', yesNo(bios.power_on)],
-        bios.absolute && ['Absolute (Computrace) setting', bios.absolute.replace(/([a-z])([A-Z])/g, '$1 $2')]].filter(Boolean))),
-      ...[...l.problems, ...l.notes].map((t) => h('p', { class: 'muted' }, t)),
-      h('div', { class: 'section' }, h('h4', {}, 'Confirm in Windows setup'),
-        h('p', {}, 'Microsoft keeps the Autopilot list, not the unit. After the unit is wiped, install Windows Pro, connect to the internet during setup and look at the sign-in page.'),
-        h('p', {}, 'It shows a company name or only accepts a work account: press ', h('b', {}, 'Locked'), '. It lets you set up for personal use: press ', h('b', {}, 'Setup was clean'), '.')),
+      h('div', { class: 'lockhead ' + cls }, h('b', {}, title), lockTags(l)),
+      l.next ? h('div', { class: 'section' }, h('h4', {}, 'Next step'), h('p', {}, h('b', {}, l.next.title)),
+        h('ol', { class: 'steps' }, l.next.steps.map((t) => h('li', {}, t))), serial ? h('p', { class: 'muted' }, `Serial number of this unit: ${serial}`) : null) : null,
+      facts.length ? h('div', { class: 'section' }, h('h4', {}, 'What was found'), kv(facts)) : null,
+      ...[...l.problems, ...l.notes].map((t) => h('p', { class: 'muted small' }, t)),
     ].filter(Boolean));
   };
   draw();
   const ref = openModal({ title: 'Locks & MDM', body });
   const again = h('button', { onclick: async () => { again.disabled = true; S.locks = null; draw(); await loadLocks(true); draw(); again.disabled = false; } }, 'Check again');
   const set = (status, summary) => { setResult('locks', status, summary); ref.close(); };
-  ref.el.append(h('div', { class: 'mf' }, again, h('div', { class: 'grow' }),
-    h('button', { class: 'fail', onclick: () => set('fail', 'Locked to a company' + (S.locks?.findings.length ? ': ' + S.locks.findings.map((f) => f.detail || f.title).join(', ') : '')) }, 'Locked'),
+  ref.el.append(h('div', { class: 'mf' }, again, h('div', { class: 'grow' }), h('span', { class: 'muted small' }, 'After Windows setup:'),
+    h('button', { class: 'fail', onclick: () => set('fail', 'Locked to a company' + (S.locks?.findings.length ? ': ' + S.locks.findings.map((f) => f.detail || f.title).join(', ') : '')) }, 'It is locked'),
     h('button', { class: 'pass', onclick: () => set('pass', 'Windows setup with internet was clean') }, 'Setup was clean')));
   if (!S.locks) { const t = setInterval(() => { if (S.locks || !ref.el.isConnected) { clearInterval(t); draw(); } }, 500); }
 };

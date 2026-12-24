@@ -208,3 +208,9 @@ input[type=text],select,textarea{font:inherit;color:var(--text);background:var(-
 .lockhead.warnc{border-left-color:var(--warn)} .lockhead.warnc b{color:var(--warn)}
 .lockflag{align-self:flex-start;font-size:13px;font-weight:600;border-radius:8px;padding:4px 10px;background:var(--fail);color:#2a0707;margin-top:8px}
 .lockflag.maybe{background:var(--warn);color:#2b1d00}
+.lockhead.good{border-left-color:var(--pass)} .lockhead.good b{color:var(--pass)}
+.ltags{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.ltag{font-size:13px;font-weight:600;border-radius:999px;padding:4px 12px;border:1px solid var(--line);color:var(--muted)}
+.ltag.ok{color:var(--pass);border-color:var(--pass)} .ltag.warn{color:var(--warn);border-color:var(--warn)}
+.ltag.bad{background:var(--fail);border-color:var(--fail);color:#2a0707}
+ol.steps{margin:6px 0;padding-left:22px} ol.steps li{margin:6px 0;line-height:1.45}
