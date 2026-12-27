@@ -19,8 +19,12 @@ TESTS.system = () => {
 
 // ---------------- Company locks: MDM, Autopilot, BitLocker, Absolute ----------------
 const LOCK_TEXT = {
-  locked: ['bad', 'Lock found'], managed: ['warnc', 'Company management found'],
-  none: ['good', 'No signs of a lock found'], unknown: ['warnc', 'Could not check for a lock'],
+  locked: ['bad', 'Locked', 'A company still owns this unit in its system.'],
+  possible: ['warnc', 'Possible lock', 'There is a trace that is also found on units that are free.'],
+  managed: ['warnc', 'Windows belongs to a school or company', 'This is in Windows, not in the unit itself.'],
+  account: ['good', 'Not locked', 'Someone added a school or work account to Windows. That does not lock the unit.'],
+  none: ['good', 'No signs of a lock found', ''],
+  unknown: ['warnc', 'Could not check for a lock', ''],
 };
 const lockTags = (l) => h('div', { class: 'ltags' }, (l.tags || []).map((t) => h('span', { class: 'ltag ' + t.state }, t.label)));
 TESTS.locks = () => {
@@ -28,12 +32,12 @@ TESTS.locks = () => {
   const draw = () => {
     const l = S.locks;
     if (!l) { body.replaceChildren(h('p', { class: 'muted' }, 'Reading the drive…')); return; }
-    const [cls, title] = LOCK_TEXT[l.verdict] || LOCK_TEXT.unknown;
+    const [cls, title, sub] = LOCK_TEXT[l.verdict] || LOCK_TEXT.unknown;
     const bios = l.bios || {}, serial = S.summary.system.dmi.product_serial;
-    const facts = [...l.findings.map((f) => [f.title, f.detail || 'Found']), l.windows.length && ['Windows on the drive', l.windows.join(', ')],
+    const facts = [...l.findings.map((f) => [f.title, h('div', {}, f.detail || 'Found', f.meaning ? h('div', { class: 'muted small' }, f.meaning) : null)]), l.windows.length && ['Windows on the drive', l.windows.join(', ')],
       bios.absolute && ['Absolute (Computrace) setting in the BIOS', bios.absolute.replace(/([a-z])([A-Z])/g, '$1 $2')]].filter(Boolean);
     body.replaceChildren(...[
-      h('div', { class: 'lockhead ' + cls }, h('b', {}, title), lockTags(l)),
+      h('div', { class: 'lockhead ' + cls }, h('b', {}, title), sub ? h('p', {}, sub) : null, lockTags(l)),
       l.next ? h('div', { class: 'section' }, h('h4', {}, 'Next step'), h('p', {}, h('b', {}, l.next.title)),
         h('ol', { class: 'steps' }, l.next.steps.map((t) => h('li', {}, t))), serial ? h('p', { class: 'muted' }, `Serial number of this unit: ${serial}`) : null) : null,
       facts.length ? h('div', { class: 'section' }, h('h4', {}, 'What was found'), kv(facts)) : null,
@@ -392,92 +396,6 @@ TESTS.kbdlight = () => {
   ref.el.append(h('div', { class: 'mf' }, verdictButtons('kbdlight', null, ref)));
 };
 
-// ---------------- Trackpad ----------------
-TESTS.trackpad = () => {
-  const canvas = h('canvas');
-  const pad = h('div', { class: 'pad' }, canvas);
-  const items = { move: 'Move', left: 'Left click', right: 'Right click', middle: 'Middle click', vscroll: 'Scroll up/down', hscroll: 'Scroll left/right' };
-  const done = new Set();
-  const checks = h('div', { class: 'checks' });
-  const drawChecks = () => checks.replaceChildren(...Object.entries(items).map(([k, v]) => h('span', { class: done.has(k) ? 'done' : '' }, v)));
-  drawChecks();
-  let ctx, last = null, dist = 0;
-  const mark = (k) => { if (!done.has(k)) { done.add(k); drawChecks(); } };
-  requestAnimationFrame(() => {
-    canvas.width = pad.clientWidth; canvas.height = pad.clientHeight;
-    ctx = canvas.getContext('2d'); ctx.strokeStyle = '#3d7fe0'; ctx.lineWidth = 3; ctx.lineCap = 'round';
-  });
-  pad.addEventListener('pointermove', (e) => {
-    const r = pad.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-    if (last && ctx) { ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(x, y); ctx.stroke(); dist += Math.hypot(x - last.x, y - last.y); }
-    last = { x, y };
-    if (dist > 600) mark('move');
-  });
-  pad.addEventListener('pointerleave', () => { last = null; });
-  pad.addEventListener('mousedown', (e) => { mark(['left', 'middle', 'right'][e.button] || 'left'); e.preventDefault(); });
-  pad.addEventListener('auxclick', (e) => e.preventDefault());
-  pad.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > 0) mark('vscroll'); if (Math.abs(e.deltaX) > 0) mark('hscroll'); e.preventDefault(); }, { passive: false });
-  const body = h('div', {}, h('p', { class: 'muted' }, 'Inside the box: draw with the trackpad, press the left and right buttons (and tap-to-click), and scroll with two fingers both ways. Look for dead spots or a jumpy cursor. A pointing stick, if fitted, shows up the same way.'), pad, checks);
-  const ref = openModal({ title: 'Trackpad test', body });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('trackpad', () => `${done.size}/${Object.keys(items).length} checks`, ref)));
-};
-
-// ---------------- Touch / pen ----------------
-TESTS.touch = () => {
-  const canvas = h('canvas', { class: 'full' });
-  const W = innerWidth, H = innerHeight, COLS = 16, ROWS = Math.max(6, Math.round(COLS * H / W));
-  const cw = W / COLS, ch = H / ROWS;
-  const hit = new Set(), active = new Map();
-  let maxTouch = 0, lastPressure = 0, penSeen = false, penButtons = '';
-  canvas.width = W; canvas.height = H;
-  const ctx = canvas.getContext('2d');
-  const grid = () => {
-    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = '#333';
-    for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) {
-      if (hit.has(`${c},${r}`)) { ctx.fillStyle = '#1f6b3d'; ctx.fillRect(c * cw, r * ch, cw, ch); }
-      ctx.strokeRect(c * cw, r * ch, cw, ch);
-    }
-  };
-  grid();
-  const stats = h('span');
-  const updStats = () => {
-    stats.textContent = `Cells ${hit.size}/${COLS * ROWS} · Max fingers ${maxTouch}` + (penSeen ? ` · Pen pressure ${lastPressure.toFixed(2)}${penButtons}` : '');
-  };
-  const onPoint = (e) => {
-    const c = Math.floor(e.clientX / cw), r = Math.floor(e.clientY / ch), key = `${c},${r}`;
-    if (!hit.has(key)) { hit.add(key); ctx.fillStyle = '#1f6b3d'; ctx.fillRect(c * cw, r * ch, cw, ch); ctx.strokeStyle = '#333'; ctx.strokeRect(c * cw, r * ch, cw, ch); }
-    if (e.pointerType === 'pen') {
-      penSeen = true; lastPressure = e.pressure;
-      penButtons = (e.buttons & 2 ? ' · barrel button' : '') + (e.buttons & 32 ? ' · eraser' : '');
-      const prev = active.get(e.pointerId);
-      ctx.strokeStyle = '#7fb2ff'; ctx.lineWidth = 1 + e.pressure * 10; ctx.lineCap = 'round';
-      if (prev) { ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(e.clientX, e.clientY); ctx.stroke(); }
-    }
-    active.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
-    maxTouch = Math.max(maxTouch, [...active.values()].filter((a) => a.type === 'touch').length);
-    updStats();
-  };
-  canvas.addEventListener('pointerdown', onPoint);
-  canvas.addEventListener('pointermove', (e) => { if (e.pressure > 0 || e.buttons) onPoint(e); });
-  const up = (e) => active.delete(e.pointerId);
-  canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
-  const bar = h('div', { class: 'toolbar bottom' });
-  const finish = (status) => {
-    setResult('touch', status, `${hit.size}/${COLS * ROWS} cells · ${maxTouch} fingers` + (penSeen ? ` · pen OK (pressure ${lastPressure.toFixed(2)})` : ''));
-    canvas.remove(); bar.remove();
-  };
-  bar.append(stats,
-    h('button', { onclick: () => { const top = bar.classList.contains('top'); bar.classList.toggle('top', !top); bar.classList.toggle('bottom', top); } }, 'Move bar'),
-    h('button', { onclick: () => { hit.clear(); maxTouch = 0; grid(); updStats(); } }, 'Clear'),
-    h('button', { onclick: () => finish('na') }, 'Not fitted'),
-    h('button', { class: 'fail', onclick: () => finish('fail') }, 'Fail'),
-    h('button', { class: 'pass', onclick: () => finish('pass') }, 'Pass'));
-  updStats();
-  document.body.append(canvas, bar);
-  // "Move bar" swaps the toolbar between top and bottom so the cells under it can be reached.
-};
-
 // ---------------- Screen ----------------
 const SCREEN_DEFECTS = ['Blemishes', 'Dead pixels', 'Yellow lines / tint', 'Temporary burn', 'Permanent burn', 'Lines', 'Pressure marks',
   'Light leaking at edges', 'Flicker', 'Scratches', 'Cracked glass'];
@@ -496,25 +414,14 @@ TESTS.screen = () => {
     h('i', { style: `background:${stepBackground(s)}` }), s.name)));
   const card = (title, text, ...rest) => h('div', { class: 'scrcard' }, h('h4', {}, title), h('p', { class: 'muted' }, text), ...rest);
 
-  const burn = { pattern: 'strips', speed: 'Normal', minutes: 2 };
-  const choice = (field, opts) => {
-    const seg = h('div', { class: 'seg' });
-    const draw = () => seg.replaceChildren(...opts.map(([v, label]) => h('button', { class: burn[field] === v ? 'on' : '', onclick: () => { burn[field] = v; draw(); } }, label)));
-    draw();
-    return seg;
-  };
-  const result = h('div');
-  const setBurn = (kind) => {
+  const result = h('p', { class: 'small muted' });
+  const startBurn = () => runBurnTool((kind) => {
+    if (kind === null) return;                       // closed without an answer
     defects.delete('Temporary burn'); defects.delete('Permanent burn');
     if (kind) defects.add(kind);
     drawChips();
-    result.replaceChildren(h('p', { class: 'small muted' }, { 'Temporary burn': 'Noted as temporary burn.', 'Permanent burn': 'Noted as permanent burn.' }[kind] || 'No burn noted.'));
-  };
-  const askBurn = () => result.replaceChildren(h('p', {}, 'What happened to the burn mark?'), h('div', { class: 'row-btns' },
-    h('button', { onclick: () => setBurn('Temporary burn') }, 'Gone or lighter'),
-    h('button', { onclick: () => setBurn('Permanent burn') }, 'No change'),
-    h('button', { onclick: () => setBurn('') }, 'There was no mark')));
-  const startBurn = () => runBurnClear(burn, (complete) => { if (complete) runScreenSteps(BURN_CHECK, 0, askBurn); });
+    result.textContent = { 'Temporary burn': 'Noted: temporary burn. It got lighter.', 'Permanent burn': 'Noted: permanent burn. It did not change.' }[kind] || 'Noted: no burn.';
+  });
 
   const body = h('div', {},
     h('div', { class: 'scrgrid' },
@@ -522,10 +429,9 @@ TESTS.screen = () => {
         h('button', { class: 'primary', onclick: () => runScreenSteps(SCREEN_COLOURS) }, 'Start colours')),
       card('2. Pictures', 'Burn marks and tints often show better on a real scene.', swatches(SCREEN_PICTURES),
         h('button', { class: 'primary', onclick: () => runScreenSteps(SCREEN_PICTURES) }, 'Start pictures')),
-      card('3. Clear a burn mark', 'Only if you saw one. Moving colours lighten a temporary burn. A permanent one stays.',
-        h('div', { class: 'burnopts' }, choice('pattern', [['strips', 'Colour strips'], ['gradient', 'Gradient']]),
-          choice('minutes', BURN_MINUTES.map((m) => [m, `${m} min`]))),
-        h('button', { class: 'primary', onclick: startBurn }, 'Start moving colours'), result)),
+      card('3. Burn', 'Find a burn mark, run moving colours over it, then look again. A temporary mark gets lighter. A permanent one stays.',
+        h('div', { class: 'burnpreview' }, h('div', { class: 'burnmove strips' })),
+        h('button', { class: 'primary', onclick: startBurn }, 'Start burn test'), result)),
     leds.length ? h('div', { class: 'section' }, h('h4', {}, 'Brightness (test at full)'), ...leds.map((l) => {
       const slider = h('input', { type: 'range', min: 5, max: 100, value: Math.round(l.value / l.max * 100) });
       slider.addEventListener('input', () => api('/api/backlight', { method: 'POST', body: { name: l.name, percent: +slider.value } }));
@@ -539,6 +445,17 @@ TESTS.screen = () => {
 };
 
 // ---------------- Camera ----------------
+// The rear camera delivers NV12: a brightness plane, then a half-size colour plane.
+function drawNv12(canvas, raw, w, hgt) {
+  canvas.width = w; canvas.height = hgt;
+  const ctx = canvas.getContext('2d'), img = ctx.createImageData(w, hgt), out = img.data;
+  for (let y = 0, o = 0; y < hgt; y++) for (let x = 0; x < w; x++, o += 4) {
+    const c = w * hgt + (y >> 1) * w + (x & ~1), Y = raw[y * w + x], u = raw[c] - 128, v = raw[c + 1] - 128;
+    out[o] = Y + 1.402 * v; out[o + 1] = Y - 0.344 * u - 0.714 * v; out[o + 2] = Y + 1.772 * u; out[o + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
 TESTS.camera = async () => {
   const video = h('video', { autoplay: true, playsinline: true, muted: true });
   const list = h('div', { class: 'chips' });
@@ -558,7 +475,7 @@ TESTS.camera = async () => {
   };
   const camName = (c, n) => (c?.label || '').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/i, '').replace(/_/g, ' ') || `Camera ${n + 1}`;
   const ref = openModal({ title: 'Camera test', body: h('div', {}, info, list, video, extra), onClose: stop });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('camera', () => `${cams.length} camera(s): ${cams.map(camName).join(', ')}` + (rear ? ` · Windows-only camera: ${rear}` : ''), ref)));
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('camera', () => `${cams.length} camera(s): ${cams.map(camName).join(', ')}` + (rear ? ` · Rear camera: ${rear}` : ''), ref)));
   // A rear camera wired to the Intel imaging chip gives a picture only with the Windows driver.
   api('/api/cameras').then((c) => {
     if (!c.windows_only) return;
@@ -575,8 +492,26 @@ TESTS.camera = async () => {
       } catch (_) { saved.textContent = 'Saving did not work. Try again.'; }
       save.disabled = false;
     } }, 'Save camera details');
-    extra.replaceChildren(h('div', { class: 'card warnbox' }, h('b', {}, 'This unit has a camera that Pulse cannot show yet'),
-      h('p', {}, `Usually the rear camera. It is wired to the Intel imaging chip${c.windows_only.sensors.length ? ` (sensor ${c.windows_only.sensors.join(', ')})` : ''}, and Pulse does not know this model's wiring yet. A missing picture here is not a fault.`),
+    const picture = h('canvas', { class: 'rearpic', hidden: true }), rearText = h('p', { class: 'muted' });
+    const tryRear = h('button', { class: 'primary', onclick: async () => {
+      tryRear.disabled = true;
+      let j;
+      try {
+        j = await api('/api/jobs/rear_camera', { method: 'POST', body: {} });
+        while (j.status === 'running') { rearText.textContent = j.message; await new Promise((r) => setTimeout(r, 500)); j = await api(`/api/jobs/${j.id}`); }
+        if (j.result?.verdict !== 'good') throw new Error(j.result?.error || j.message);
+        const raw = new Uint8Array(await (await fetch('/api/cameras/rear.nv12')).arrayBuffer());
+        drawNv12(picture, raw, j.result.width, j.result.height);
+        picture.hidden = false; rear = 'works in Pulse';
+        rearText.textContent = 'This picture comes from the rear camera. Press the button again for a new one.';
+      } catch (e) { rearText.textContent = `${e.message} Press Save camera details and send the file, so it can be fixed.`; }
+      tryRear.disabled = false;
+    } }, 'Try the rear camera');
+    const rearCard = c.rear ? h('div', { class: 'card' }, h('div', { class: 'cardhead' }, h('h4', {}, 'Rear camera'), h('span', { class: 'tag' }, 'Experimental')),
+      h('p', {}, 'Pulse has test drivers for this model. The wiring comes from two similar tablets, not from Panasonic, so there is a small risk for the camera. Try it on a unit that you can spare first.'),
+      c.rear.secure_boot ? h('p', { class: 'warnc' }, 'Secure Boot is on and blocks these drivers. Turn it off in the BIOS setup for this test, then turn it on again.') : tryRear, rearText, picture) : null;
+    extra.replaceChildren(rearCard || '', h('div', { class: 'card warnbox' }, h('b', {}, c.rear ? 'Other way: test the rear camera in Windows' : 'This unit has a camera that Pulse cannot show yet'),
+      h('p', {}, `Usually the rear camera. It is wired to the Intel imaging chip${c.windows_only.sensors.length ? ` (sensor ${c.windows_only.sensors.join(', ')})` : ''}${c.rear ? '. ' : ", and Pulse does not know this model's wiring yet. "}A missing picture here is not a fault.`),
       h('p', {}, 'To test it: start Windows, open the Camera app and tap the switch camera button. Then pick the result:'), chips,
       h('p', {}, 'To help add this camera to Pulse, save its details to the pen drive. No personal data is included.'), save, saved));
   }).catch(() => {});
@@ -600,8 +535,8 @@ TESTS.audio = () => {
   const meter = h('div', { class: 'meter' }, meterBar);
   const micText = h('div', { class: 'statusline muted' }, 'Press Record, then talk or tap near the microphone.');
   const spkName = h('div', { class: 'devname' }, '…'), micName = h('div', { class: 'devname' }, '…');
-  const vol = h('input', { type: 'range', min: 0, max: 100, value: 85, 'aria-label': 'Volume' });
-  const volText = h('span', { class: 'muted' }, '85%');
+  const vol = h('input', { type: 'range', min: 0, max: 100, value: 70, 'aria-label': 'Volume' });
+  const volText = h('span', { class: 'muted' }, '70%');
   const noDev = h('div', { class: 'card warnbox', hidden: true });
   const spkBtns = [], micBtns = [];
 
@@ -678,7 +613,7 @@ TESTS.audio = () => {
       h('div', { class: 'voliline' }, h('span', { class: 'muted' }, 'Volume'), vol, volText), status),
     h('div', { class: 'card' }, h('div', { class: 'cardhead' }, h('h4', {}, 'Microphone'), micName),
       meter, micText, h('div', { class: 'chips' }, micBtns)),
-    h('p', { class: 'small muted' }, 'Headphone jack: plug headphones in and play the tones again. Listen for crackle or buzzing, and check that left and right are on the correct sides.'));
+    h('p', { class: 'small muted' }, 'Headphone jack: plug headphones in and play the sound again. Listen for crackle or buzzing, and check that left and right are on the correct sides.'));
   const ref = openModal({ title: 'Sound test', body, onClose: () => { alive = false; clearInterval(timer); if (current) api(`/api/jobs/${current.id}/cancel`, { method: 'POST' }).catch(() => {}); } });
   ref.el.append(h('div', { class: 'mf' }, verdictButtons('audio', () => `Speakers ${spoke ? 'played' : 'not played'}${micResult ? '; microphone: ' + micResult.verdict : ''}`, ref)));
 };

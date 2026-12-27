@@ -52,7 +52,8 @@ def test_entra_and_domain_join():
 def test_verdict_is_never_none_when_something_could_not_be_read():
     strong, weak = locks.finding("a", True, "x"), locks.finding("b", False, "y")
     assert locks.decide([weak, strong], ["W"], []) == "locked"
-    assert locks.decide([weak], ["W"], ["p"]) == "managed"
+    assert locks.decide([locks.finding("entra", False, "y")], ["W"], ["p"]) == "managed"
+    assert locks.decide([weak], ["W"], ["p"]) == "unknown" and locks.decide([weak], ["W"], []) == "account"
     assert locks.decide([], ["W"], []) == "none"
     assert locks.decide([], ["W"], ["BitLocker"]) == "unknown"
     assert locks.decide([], [], []) == "unknown"
@@ -142,5 +143,60 @@ def test_lock_tags_name_the_company():
     found = [locks.finding("autopilot", True, "Windows Autopilot profile", "Registered to contoso.com"),
              locks.finding("mdm", False, "MDM enrollment (Microsoft Intune)", "contoso.com · enrollment.example")]
     d, tags, step = _data(findings=found)
-    assert tags["Autopilot found: contoso.com"] == "bad" and tags["MDM found: contoso.com"] == "warn"
+    assert tags["Autopilot lock: contoso.com"] == "bad" and tags["Managed Windows (MDM): contoso.com"] == "warn"
     assert d["verdict"] == "locked" and "Do not sell" in step["steps"][0]
+
+
+WPJ = r"Software\Microsoft\Windows NT\CurrentVersion\WorkplaceJoin"
+INTUNE = {"ProviderID": "MS DM Server", "UPN": "sam@college.edu", "DiscoveryServiceFullURL": "https://enrollment.manage.microsoft.com/x"}
+
+
+def test_a_college_account_on_a_personal_laptop_is_not_a_lock():
+    found = locks.check_accounts({WPJ: key(None, JoinInfo=key(None, t=key({"UserEmail": "sam@college.edu", "TenantId": "abc"})))}, WPJ)
+    assert found[0]["kind"] == "account" and found[0]["detail"] == "college.edu" and "sam" not in str(found)
+    d, tags, step = _data(findings=found)
+    assert d["verdict"] == "account" and "Not locked" in step["title"]
+    assert tags["School or work account: college.edu"] == "info" and "bad" not in tags.values() and "warn" not in tags.values()
+    # the college may also manage this Windows through that account: still not a lock on the unit
+    d, tags, step = _data(findings=found + locks.check_software({ENR: key(None, g=key(INTUNE))}))
+    assert d["verdict"] == "account" and tags["Managed Windows (MDM): college.edu"] == "warn" and "Not locked" in step["title"]
+
+
+def test_windows_set_up_with_a_college_account_is_managed_not_locked():
+    d, tags, step = _data(findings=[locks.finding("entra", False, "x", "College")])
+    assert d["verdict"] == "managed" and tags["Windows joined to: College"] == "warn"
+    assert "not in the unit itself" in step["steps"][0]
+
+
+def test_an_all_zero_tenant_is_not_autopilot():
+    zero = "00000000-0000-0000-0000-000000000000"
+    assert locks.check_software({DIAG: key({"CloudAssignedTenantId": zero, "CloudAssignedTenantDomain": ""})}) == []
+    assert locks.autopilot_from_json(json.dumps({"CloudAssignedTenantId": zero})) == ""
+
+
+def test_autopilot_marked_as_off_is_only_a_possible_lock():
+    f = locks.check_software({DIAG: key({"CloudAssignedTenantDomain": "contoso.com", "IsAutopilotDisabled": 1})})
+    d, tags, _ = _data(findings=f)
+    assert d["verdict"] == "possible" and tags["Old Autopilot entry: contoso.com"] == "warn"
+
+
+def test_a_home_network_name_is_not_a_company_domain():
+    tree = {r"CS\Services\Tcpip\Parameters": key({"NV Domain": "home.lan"}), r"CS\Services\Netlogon": key({"Start": 3})}
+    assert locks.check_system(tree, "CS") == []
+    tree[r"CS\Services\Netlogon"] = key({"Start": 2})
+    assert locks.check_system(tree, "CS")[0]["kind"] == "domain"
+
+
+def test_absolute_starter_file_alone_is_only_a_possible_lock(tmp_path, monkeypatch):
+    sys32 = tmp_path / "Windows" / "System32"
+    (sys32 / "config").mkdir(parents=True)
+    (tmp_path / "Users" / "Sam").mkdir(parents=True)
+    for f in ("config/SOFTWARE", "config/SYSTEM", "rpcnetp.exe"):
+        (sys32 / f).write_text("")
+    (tmp_path / "Users" / "Sam" / "NTUSER.DAT").write_text("")
+    account = {WPJ: key(None, JoinInfo=key(None, t=key({"UserEmail": "sam@college.edu"})))}
+    monkeypatch.setattr(locks, "read_hive", lambda path, keys: account if path.endswith("NTUSER.DAT") else {"Select": key({"Current": 1})})
+    _, found, _ = locks.check_windows(str(tmp_path))
+    assert [f["kind"] for f in found] == ["account", "absolute_trace"] and locks.decide(found, ["W"], []) == "possible"
+    (sys32 / "rpcnet.exe").write_text("")
+    assert locks.decide(locks.check_windows(str(tmp_path))[1], ["W"], []) == "locked"

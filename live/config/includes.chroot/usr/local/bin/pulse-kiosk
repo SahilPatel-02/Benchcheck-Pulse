@@ -26,6 +26,14 @@ done
 EXTRA=""
 [ "$(id -u)" = 0 ] && EXTRA="--no-sandbox"
 
+# Draw everything larger on small sharp screens, such as the CF-33's. This sets the browser's own page
+# zoom: its --force-device-scale-factor option draws only part of the page under cage.
+PROFILE=/tmp/pulse-chromium
+if [ ! -e "$PROFILE/Default/Preferences" ]; then
+  mkdir -p "$PROFILE/Default"
+  python3 /opt/pulse/backend/screen_scale.py "$PROFILE/Default/Preferences" || rm -f "$PROFILE/Default/Preferences"
+fi
+
 dashboard() {  # dashboard <command that starts the browser> [more browser options]
   "$@" \
     --kiosk --no-first-run --noerrdialogs \
@@ -34,7 +42,7 @@ dashboard() {  # dashboard <command that starts the browser> [more browser optio
     --overscroll-history-navigation=0 --disable-pinch \
     --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required \
     --touch-events=enabled --password-store=basic \
-    --user-data-dir=/tmp/pulse-chromium $EXTRA \
+    --user-data-dir=$PROFILE $EXTRA \
     http://127.0.0.1:8080/
 }
 

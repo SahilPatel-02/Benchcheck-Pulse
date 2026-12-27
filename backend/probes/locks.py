@@ -6,10 +6,12 @@ What this can and cannot know:
     it, so this check can say "signs found" but never "not locked". The final test is Windows setup
     with internet: a locked unit asks for a company sign-in.
 
-Verdicts:  locked   strong sign (Autopilot profile, Absolute agent): expect a lock after reinstalling
-           managed  the old Windows belonged to a company; it may or may not be registered still
-           none     a Windows was read and had no signs
-           unknown  nothing could be read (wiped, encrypted, no drive)
+Verdicts:  locked    strong sign (Autopilot profile, running Absolute agent): expect a lock after reinstalling
+           possible  a trace that is sometimes left on units that were never locked: needs one more check
+           managed   this Windows was joined to an organisation. It is in Windows, not in the unit
+           account   a person only added a school or work account. Not a lock
+           none      a Windows was read and had no signs
+           unknown   nothing could be read (wiped, encrypted, no drive)
 """
 import json
 import os
@@ -29,20 +31,38 @@ SOFTWARE_KEYS = [
     r"Microsoft\Provisioning\AutopilotPolicyCache",
     r"Microsoft\SMS\Mobile Client",
     r"Microsoft\Windows NT\CurrentVersion",
+    r"Microsoft\Windows NT\CurrentVersion\WorkplaceJoin",
 ]
+# Where Windows notes that a person added a school or work account ("Access work or school")
+USER_KEY = r"Software\Microsoft\Windows NT\CurrentVersion\WorkplaceJoin"
+MAX_USERS = 30
 SYSTEM_KEYS = ["Select"]
 # Files Windows writes when it receives an Autopilot profile
 AUTOPILOT_FILES = [
     "Windows/ServiceState/wmansvc/AutopilotDDSZTDFile.json",
     "Windows/Provisioning/Autopilot/AutopilotConfigurationFile.json",
 ]
-# Programs the Absolute (Computrace) BIOS module puts into Windows
-ABSOLUTE_FILES = ["rpcnet.exe", "rpcnetp.exe", "rpcnet.dll", "rpcnetp.dll"]
+# Absolute (Computrace). The BIOS module puts the small starter (rpcnetp) into Windows, also on units whose
+# owner never used Absolute. The full agent (rpcnet) is downloaded only after the starter reached Absolute.
+ABSOLUTE_AGENT = ["rpcnet.exe", "rpcnet.dll"]
+ABSOLUTE_STARTER = ["rpcnetp.exe", "rpcnetp.dll"]
+
+MEANING = {
+    "autopilot": "The company registered this unit with Microsoft. The lock comes back after reinstalling Windows.",
+    "absolute": "Anti-theft software that starts from the BIOS. It comes back after reinstalling Windows.",
+    "autopilot_trace": "Windows holds a company name for Autopilot but also says that Autopilot is off. It may be an old entry.",
+    "absolute_trace": "The BIOS put a small starter file into Windows. Some makers ship it on units that never used Absolute.",
+    "entra": "This Windows was set up with a school or work account. Reinstalling Windows removes it.",
+    "domain": "This Windows was part of a company network. Reinstalling Windows removes it.",
+    "sccm": "A company installed its management program in this Windows. Reinstalling Windows removes it.",
+    "mdm": "A school or company can manage settings in this Windows. Reinstalling Windows removes it.",
+    "account": "Someone added a school or work account, for example for email or Office. It is not a lock.",
+}
 
 
 # ---------- registry -> findings (pure functions, tested without hardware) ----------
 def finding(kind, strong, title, detail=""):
-    return {"kind": kind, "strong": strong, "title": title, "detail": detail}
+    return {"kind": kind, "strong": strong, "title": title, "detail": detail, "meaning": MEANING.get(kind, "")}
 
 
 def _vals(tree, path):
@@ -71,6 +91,15 @@ def _org(upn):
     return str(upn or "").rpartition("@")[2]
 
 
+def _tenant(*candidates):
+    """First real tenant. Windows also writes an empty or all-zero id when there is none."""
+    for c in candidates:
+        c = str(c or "").strip()
+        if c.strip("{}0-"):
+            return c
+    return ""
+
+
 def autopilot_from_json(text):
     """Tenant named in an Autopilot profile, or ''."""
     try:
@@ -79,16 +108,26 @@ def autopilot_from_json(text):
         return ""
     if not isinstance(j, dict):
         return ""
-    return str(j.get("CloudAssignedTenantDomain") or j.get("CloudAssignedTenantId") or "")
+    return _tenant(j.get("CloudAssignedTenantDomain"), j.get("CloudAssignedTenantId"))
+
+
+def check_accounts(tree, path):
+    """School or work accounts that a person added to their own Windows (Entra 'registered')."""
+    joins = (_subkeys(tree, path).get("JoinInfo") or {}).get("keys", {})
+    orgs = {_org(_get(j["values"], "UserEmail")) or "unknown organisation" for j in joins.values()}
+    return [finding("account", False, "School or work account added", o) for o in sorted(orgs)]
 
 
 def check_software(tree):
     out = []
     diag = _vals(tree, r"Microsoft\Provisioning\Diagnostics\AutoPilot")
-    tenant = _get(diag, "CloudAssignedTenantDomain") or _get(diag, "CloudAssignedTenantId")
+    tenant = _tenant(_get(diag, "CloudAssignedTenantDomain"), _get(diag, "CloudAssignedTenantId"))
     cached = autopilot_from_json(_get(_vals(tree, r"Microsoft\Provisioning\AutopilotPolicyCache"), "PolicyJsonCache"))
     if tenant or cached:
-        out.append(finding("autopilot", True, "Windows Autopilot profile", f"Registered to {tenant or cached}"))
+        if _get(diag, "IsAutopilotDisabled") == 1:
+            out.append(finding("autopilot_trace", False, "Old Autopilot entry", str(tenant or cached)))
+        else:
+            out.append(finding("autopilot", True, "Windows Autopilot profile", f"Registered to {tenant or cached}"))
 
     for key in _subkeys(tree, r"Microsoft\Enrollments").values():
         v = key["values"]
@@ -103,7 +142,7 @@ def check_software(tree):
     site = _get(_vals(tree, r"Microsoft\SMS\Mobile Client"), "AssignedSiteCode")
     if site:
         out.append(finding("sccm", False, "Company management agent (ConfigMgr / SCCM)", f"Site {site}"))
-    return out
+    return out + check_accounts(tree, SOFTWARE_KEYS[-1])
 
 
 def check_system(tree, control_set):
@@ -114,11 +153,12 @@ def check_system(tree, control_set):
     for j in (_subkeys(tree, join).get("JoinInfo") or {}).get("keys", {}).values():
         tid = str(_get(j["values"], "TenantId") or "")
         org = _org(_get(j["values"], "UserEmail"))
-        out.append(finding("entra", False, "Joined to a company account (Entra ID / Azure AD)",
+        out.append(finding("entra", False, "Set up with a school or work account (Entra ID / Azure AD)",
                            str(names.get(tid.lower()) or org or tid)))
     domain = _get(_vals(tree, f"{control_set}\\Services\\Tcpip\\Parameters"), "NV Domain")
-    if domain:
-        out.append(finding("domain", False, "Windows domain name set", str(domain)))
+    # A home PC can have a network name here too. Joining a domain also sets the Netlogon service to start by itself (2).
+    if domain and _get(_vals(tree, f"{control_set}\\Services\\Netlogon"), "Start") in (2, None):
+        out.append(finding("domain", False, "Joined to a company network (Windows domain)", str(domain)))
     return out
 
 
@@ -134,8 +174,15 @@ def windows_name(tree):
 def decide(findings, windows, problems):
     if any(f["strong"] for f in findings):
         return "locked"
-    if findings:
+    kinds = {f["kind"] for f in findings}
+    if kinds & {"autopilot_trace", "absolute_trace"}:
+        return "possible"
+    if kinds & {"entra", "domain", "sccm"}:
         return "managed"
+    if kinds and not problems:
+        return "account"                            # only an account, or management that came with it
+    if kinds:
+        return "unknown"
     # one unread Windows partition is enough to not call it "none"
     return "none" if windows and not problems else "unknown"
 
@@ -219,11 +266,18 @@ def check_windows(root):
     if select:
         current = _get(_vals(select, "Select"), "Current")
         cs = f"ControlSet{current if isinstance(current, int) else 1:03d}"
-        system = read_hive(sysfile, [f"{cs}\\Control\\CloudDomainJoin", f"{cs}\\Services\\Tcpip\\Parameters"])
+        system = read_hive(sysfile, [f"{cs}\\Control\\CloudDomainJoin", f"{cs}\\Services\\Tcpip\\Parameters",
+                                     f"{cs}\\Services\\Netlogon"])
         if system:
             found += check_system(system, cs)
 
-    if not any(f["kind"] == "autopilot" for f in found):
+    users = find_child(root, "Users")
+    for name in sorted(os.listdir(users))[:MAX_USERS] if users else []:
+        hive = find_child(os.path.join(users, name), "NTUSER.DAT")
+        tree = read_hive(hive, [USER_KEY]) if hive else None
+        found += [f for f in check_accounts(tree, USER_KEY) if f not in found]
+
+    if not any(f["kind"].startswith("autopilot") for f in found):
         for rel in AUTOPILOT_FILES:
             f = find_path(root, rel)
             if not f:
@@ -238,9 +292,12 @@ def check_windows(root):
                 break
 
     sys32 = find_path(root, "Windows/System32")
-    agents = [n for n in ABSOLUTE_FILES if find_child(sys32, n)]
+    agents = [n for n in ABSOLUTE_AGENT if find_child(sys32, n)]
+    starters = [n for n in ABSOLUTE_STARTER if find_child(sys32, n)]
     if agents:
         found.append(finding("absolute", True, "Absolute / Computrace anti-theft agent", ", ".join(agents)))
+    elif starters:
+        found.append(finding("absolute_trace", False, "Absolute / Computrace starter file", ", ".join(starters)))
 
     problem = None if software and system else "Windows was found, but its registry could not be read completely."
     return windows_name(software), found, problem
@@ -308,23 +365,30 @@ def tag(state, label):
 def make_tags(d):
     """Short labels for the technician. 'No signs found' is as far as the drive can go: never 'no lock'."""
     checked = bool(d["windows"]) and not d["problems"]
+    by = {}
+    for f in d["findings"]:
+        by.setdefault(f["kind"], f)
     out = []
 
-    def about(kinds, name):
-        hits = [f for f in d["findings"] if f["kind"] in kinds]
-        if hits:
-            company = next((f["detail"].split(" · ")[0].removeprefix("Registered to ") for f in hits if f["detail"]), "")
-            out.append(tag("bad" if any(f["strong"] for f in hits) else "warn", f"{name} found" + (f": {company}" if company else "")))
-        else:
-            out.append(tag("ok", f"No {name} signs found") if checked else tag("unknown", f"{name}: could not check"))
+    def about(options, name):
+        """options: [(kind, state, words)], the most serious first."""
+        for kind, state, words in options:
+            if kind in by:
+                org = by[kind]["detail"].split(" · ")[0].removeprefix("Registered to ")
+                show_org = org and not kind.startswith("absolute")
+                out.append(tag(state, words + (f": {org}" if show_org else "")))
+                return
+        out.append(tag("ok", f"No {name} signs found") if checked else tag("unknown", f"{name}: could not check"))
 
-    about(("mdm", "sccm"), "MDM")
-    about(("autopilot",), "Autopilot")
-    about(("entra", "domain"), "Company account")
-    if any(f["kind"] == "absolute" for f in d["findings"]):
-        out.append(tag("bad", "Absolute anti-theft found"))
+    about([("autopilot", "bad", "Autopilot lock"), ("autopilot_trace", "warn", "Old Autopilot entry")], "Autopilot")
+    about([("absolute", "bad", "Absolute anti-theft active"), ("absolute_trace", "warn", "Absolute starter file")], "Absolute")
+    about([("mdm", "warn", "Managed Windows (MDM)"), ("sccm", "warn", "Managed Windows (SCCM)")], "MDM")
+    if by.keys() & {"entra", "domain"}:
+        about([("entra", "warn", "Windows joined to"), ("domain", "warn", "Company network")], "company")
+    elif "account" in by:
+        out.append(tag("info", f"School or work account: {by['account']['detail']}"))
     elif checked:
-        out.append(tag("ok", "No Absolute agent found"))
+        out.append(tag("ok", "No school or work account"))
     if d["bitlocker"]:
         out.append(tag("warn", "BitLocker on"))
     elif d["drive"]:
@@ -339,32 +403,47 @@ def make_tags(d):
     return out
 
 
-SETUP_CHECK = ("Install Windows 11 Pro, connect to the internet during setup, and look at the sign-in page. "
-               "A company name or 'work account only' means locked. Setup for personal use means it is free.")
+SETUP_CHECK = [
+    "Reinstall Windows 11 Pro and connect to the internet during setup.",
+    "Setup offers personal use: the unit is free. Press Setup was clean.",
+    "Setup shows a company or school name and only accepts their account: the unit is locked. Press It is locked.",
+]
 
 
 def next_step(d):
-    """What the technician should do now: {title, steps}."""
-    release = "Ask the seller or the company to remove this unit from their Intune, Autopilot and Absolute lists. Give them the serial number."
+    """What the technician should do now: {title, steps}. The steps fit what was found."""
+    kinds = {f["kind"] for f in d["findings"]}
     if d["verdict"] == "locked":
-        title, steps = "Set this unit aside", ["Do not sell it yet. Wiping the drive does not remove this lock.", release,
-                                               "When they confirm, check again: " + SETUP_CHECK]
+        title, steps = "Set this unit aside", ["Do not sell it yet. Reinstalling Windows does not remove this lock."]
+        if "autopilot" in kinds:
+            steps.append("Ask the seller to have the company remove this serial number from Windows Autopilot and Intune.")
+        if "absolute" in kinds:
+            steps.append("Ask the seller to have Absolute removed. Only the company that owns the licence can do that.")
+        steps += ["When they confirm, check it in Windows setup:", *SETUP_CHECK]
+    elif d["verdict"] == "possible":
+        title, steps = "Probably fine, but check it in Windows setup", list(SETUP_CHECK)
+        if "absolute_trace" in kinds:
+            steps.append("Also look in the BIOS setup under Security for Absolute or Computrace. Activated means that it is in use.")
     elif d["verdict"] == "managed":
-        title, steps = "Ask the seller before you go on", [release, "Then make sure: " + SETUP_CHECK]
+        title, steps = "Reinstall Windows, then check", ["The school or company is in this Windows, not in the unit itself.", *SETUP_CHECK]
+    elif d["verdict"] == "account":
+        title, steps = "Not locked. Nothing to unlock", [
+            "Your own computer: you can keep using it as it is.",
+            "A unit to sell: reinstall Windows. That removes the account, and nobody has to release the unit.",
+            "During setup, connect to the internet and check that it offers personal use."]
     elif not d["drive"]:
         title, steps = "Find the drive first", ["Open the Storage test. It says why no drive can be seen.", "Then press Check again here."]
     elif d["bitlocker"]:
-        title, steps = "Check it in Windows setup", ["The drive is encrypted with BitLocker, so nobody can read it without the key. That is not a lock on the unit itself.",
-                                                      "If you do not need the data, reinstall Windows. That removes BitLocker.", SETUP_CHECK]
+        title, steps = "Check it in Windows setup", ["BitLocker protects the data on the drive. It is not a lock on the unit, but Pulse cannot look inside.",
+                                                      "Make sure that nobody needs the data. Reinstalling erases it.", *SETUP_CHECK]
     elif d["unreadable"]:
-        title, steps = "Check it in Windows setup", ["Windows on this drive could not be read completely, so the result is not certain.", SETUP_CHECK]
+        title, steps = "Check it in Windows setup", ["Windows on this drive could not be read completely, so the result is not certain.", *SETUP_CHECK]
     elif not d["windows"]:
-        title, steps = "Check it in Windows setup", ["The drive has no Windows, so there is nothing to read here.", SETUP_CHECK]
+        title, steps = "Check it in Windows setup", ["The drive has no Windows, so there is nothing to read here.", *SETUP_CHECK]
     else:
-        title, steps = "Looks good. One last check before selling", ["Nothing on the unit points to a company.",
-                                                                    "Microsoft keeps its own online list that only Windows can ask. " + SETUP_CHECK]
+        title, steps = "Looks good. One last check before selling", ["Microsoft keeps its own online list that only Windows setup can ask.", *SETUP_CHECK]
     if d["bios"]["admin"] or d["bios"]["power_on"]:
-        steps.append("A BIOS password is set. Ask the seller for it, because only they can remove it.")
+        steps.append("A BIOS password is set. Ask the seller for it.")
     return {"title": title, "steps": steps}
 
 

@@ -2,7 +2,7 @@
 # Runs inside the image while it is being built.
 set -e
 
-chmod 0755 /usr/local/bin/pulse-console /usr/local/bin/pulse-help /usr/local/bin/pulse-check /usr/local/bin/pulse-kiosk /usr/local/bin/pulse-selftest /usr/local/bin/pulse-audio
+chmod 0755 /usr/local/bin/pulse-console /usr/local/bin/pulse-help /usr/local/bin/pulse-check /usr/local/bin/pulse-kiosk /usr/local/bin/pulse-selftest /usr/local/bin/pulse-audio /usr/local/bin/pulse-rear-camera
 systemctl enable pulse.service
 systemctl enable pulse-audio.service
 # PipeWire normally starts per user; Pulse runs it as a system service instead.

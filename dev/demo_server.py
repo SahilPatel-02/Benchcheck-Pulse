@@ -55,13 +55,15 @@ radios.wwan = lambda: {"ok": False, "error": "No LTE/WWAN modem detected"}
 gps.check = lambda: {"ok": True, "receivers": [{"kind": "chip", "where": "Separate GPS chip, wired inside the unit", "chip": "u-blox M8 (NEO-M8N-0)", "firmware": "SPG 3.01",
                      "fix": True, "satellites": 19, "used": 9, "lat": 40.689247, "lon": -74.044502, "altitude_m": "12.4", "utc": "2026-01-01 12:00 UTC",
                      "systems": ["GPS 11", "GLONASS 8"], "best_signal": 41}]}
-cameras.collect = lambda: {"usb": ["Integrated Webcam"], "windows_only": {"sensors": ["OV8858"]}}
-DEMO_LOCKS = {"verdict": "managed", "windows": ["Windows 11 Pro (build 22631)"], "problems": [], "notes": [], "drive": True, "bitlocker": False, "unreadable": False,
-              "bios": {"admin": True, "power_on": False, "absolute": "Disabled"},
-              "findings": [{"kind": "mdm", "strong": False, "title": "MDM enrollment (Microsoft Intune)", "detail": "contoso.com · enrollment.manage.microsoft.com"},
-                           {"kind": "entra", "strong": False, "title": "Joined to a company account (Entra ID / Azure AD)", "detail": "Contoso Ltd"}]}
+cameras.collect = lambda: {"usb": ["Integrated Webcam"], "windows_only": {"sensors": ["OV8858"]}, "rear": {"secure_boot": False}}
+DEMO_LOCKS = {"verdict": "account", "windows": ["Windows 11 Pro (build 22631)"], "problems": [], "notes": [], "drive": True, "bitlocker": False, "unreadable": False,
+              "bios": {"admin": False, "power_on": False, "absolute": "Disabled"},
+              "findings": [locks.finding("account", False, "School or work account added", "college.edu")]}
 if os.environ.get("DEMO_LOCKS") == "bitlocker":
-    DEMO_LOCKS.update(verdict="unknown", windows=[], findings=[], bitlocker=True, problems=["The Windows drive is locked with BitLocker, so its Windows cannot be read."])
+    DEMO_LOCKS.update(verdict="unknown", windows=[], findings=[], bitlocker=True, problems=["The drive is encrypted with BitLocker, so its Windows cannot be read."])
+if os.environ.get("DEMO_LOCKS") == "locked":
+    DEMO_LOCKS.update(verdict="locked", findings=[locks.finding("autopilot", True, "Windows Autopilot profile", "Registered to contoso.com"),
+                                                  locks.finding("mdm", False, "MDM enrollment (Microsoft Intune)", "contoso.com · enrollment.manage.microsoft.com")])
 locks.collect = lambda: {**DEMO_LOCKS, "tags": locks.make_tags(DEMO_LOCKS), "next": locks.next_step(DEMO_LOCKS)}
 appmod._cache.clear()
 

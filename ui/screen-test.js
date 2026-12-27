@@ -1,4 +1,4 @@
-// Screen test: plain colours, pictures, and moving colours that clear temporary burn.
+// Screen test: plain colours, pictures, and a burn tool with moving colours that clear temporary burn.
 // Loaded before tests.js. The photos are public domain (see scenes/README.md).
 'use strict';
 
@@ -17,15 +17,24 @@ const SCREEN_PICTURES = [
   { img: 'scenes/mountains.jpg', name: 'Mountains', look: 'A yellow tint in the snow, and marks in the blue sky.' },
   { img: 'scenes/city.jpg', name: 'City', look: 'Stuck dots and bright patches in the dark water.' },
   { img: 'scenes/green-hills.jpg', name: 'Green hills', look: 'Dull or faded areas where a burn mark sits.' },
+  { img: 'scenes/flowers.jpg', name: 'Flowers', look: 'Washed-out blue, and bright patches in the dark background.' },
+  { img: 'scenes/sunset.jpg', name: 'Sunset', look: 'Steps or stripes in the soft sky. It should fade smoothly.' },
+  { img: 'scenes/colosseum.jpg', name: 'Colosseum', look: 'Marks and lines in the sky, and lost detail in the stone.' },
+  { img: 'scenes/otter.jpg', name: 'Otter', look: 'Fur should look natural, not pink, green or yellow.' },
+  { img: 'scenes/spiral.jpg', name: 'Black and white', look: 'Any colour at all: this picture has none, so a tint is a fault.' },
+  { img: 'scenes/saturn.jpg', name: 'Saturn', look: 'Light leaking from the edges and corners into the black.' },
 ];
 
-// The same two screens again after the moving colours, to see whether the mark went away.
-const BURN_CHECK = [
-  { ...SCREEN_COLOURS[5], look: 'Is the burn mark still there? Look at the same spot as before.' },
-  { ...SCREEN_COLOURS[0], look: 'Look at the same spot again, then close and pick the result.' },
+const BURN_COLOURS = [
+  { bg: '#808080', name: 'Mid grey', look: 'Best for burn. Look for a faint taskbar, icons, a window or a logo.' },
+  { bg: '#404040', name: 'Dark grey', look: 'Marks that hide on brighter screens, and cloudy patches.' },
+  { bg: '#ffffff', name: 'White', look: 'Yellowish or darker areas, mostly along the bottom edge.' },
+  { bg: '#ff0000', name: 'Red', look: 'Darker shapes where the red is worn.' },
+  { bg: '#00ff00', name: 'Green', look: 'Darker shapes where the green is worn.' },
+  { bg: '#0000ff', name: 'Blue', look: 'Blue wears first, so a mark is often clearest here.' },
 ];
 
-const stepBackground = (s) => s.bg || `center/cover no-repeat url(${s.img})`;
+const stepBackground = (s) => s.bg || `#000 center/cover no-repeat url(${s.img})`;
 
 // A full-screen layer with a small bar that fades away, so it never hides a fault for long.
 function fullScreen(onKey, onTap) {
@@ -47,19 +56,25 @@ function fullScreen(onKey, onTap) {
 }
 
 // Steps through colours or pictures. Next: tap, Space or right arrow. Back: left arrow. Close: Esc.
-function runScreenSteps(steps, start = 0, done = null) {
-  let i = start;
+// Auto moves on by itself every few seconds.
+const AUTO_SECONDS = 4;
+function runScreenSteps(steps, start = 0) {
+  let i = start, auto = null;
   const go = (d) => { i = Math.max(0, i + d); if (i >= steps.length) finish(); else show(); };
   const layer = fullScreen((k) => {
     if (k === 'Escape') finish();
     else if (k === 'ArrowLeft' || k === 'Backspace') go(-1);
     else go(1);
   }, () => go(1));
-  const finish = () => { layer.close(); if (done) done(); };
+  const finish = () => { clearInterval(auto); layer.close(); };
   const name = h('b'), look = h('span', { class: 'look' }), count = h('span', { class: 'count' });
+  const autoBtn = h('button', { onclick: () => {
+    if (auto) { clearInterval(auto); auto = null; } else auto = setInterval(() => go(1), AUTO_SECONDS * 1000);
+    autoBtn.classList.toggle('on', !!auto);
+  } }, 'Auto');
   layer.bar.append(h('button', { onclick: () => go(-1), title: 'Back' }, '‹'),
     h('div', { class: 'scrtext' }, h('div', {}, name, count), look),
-    h('button', { onclick: () => go(1), title: 'Next' }, '›'), h('button', { onclick: finish }, 'Close'));
+    h('button', { onclick: () => go(1), title: 'Next' }, '›'), autoBtn, h('button', { onclick: finish }, 'Close'));
   const show = () => {
     layer.el.style.background = stepBackground(steps[i]);
     name.textContent = steps[i].name;
@@ -70,27 +85,59 @@ function runScreenSteps(steps, start = 0, done = null) {
   show();
 }
 
-const BURN_SPEEDS = { Slow: 24, Normal: 12, Fast: 6 }; // seconds for the colours to cross the screen
-const BURN_MINUTES = [2, 5, 10];
+// ---------------- Burn tool: find a mark, clear it with moving colours, then check it again ----------------
+const BURN_MINUTES = [2, 5, 10, 30];
+const BURN_SPEED = { min: 60, max: 960, value: 240 };        // pixels a second
 
-// Moves strips or a gradient of every colour across the screen, then calls done(true).
-// Esc or Close stops early and calls done(false).
-function runBurnClear({ pattern, speed, minutes }, done) {
-  let left = minutes * 60, timer = null;
-  const finish = (complete) => { clearInterval(timer); layer.close(); done(complete); };
-  const layer = fullScreen((k) => { if (k === 'Escape') finish(false); else layer.wake(); }, (wake) => wake());
-  const colours = h('div', { class: `burnmove ${pattern}` });
-  const clock = h('span', { class: 'count' });
-  const draw = () => { clock.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left`; };
-  const speeds = h('div', { class: 'seg' });
-  const setSpeed = (s) => {
-    colours.style.animationDuration = `${BURN_SPEEDS[s]}s`;
-    speeds.replaceChildren(...Object.keys(BURN_SPEEDS).map((x) => h('button', { class: x === s ? 'on' : '', onclick: () => setSpeed(x) }, x)));
+// done(kind): 'Temporary burn', 'Permanent burn', '' for no mark, or null when closed without an answer.
+function runBurnTool(done) {
+  const st = { tab: 'find', colour: 0, cycle: false, pattern: 'strips', speed: BURN_SPEED.value, minutes: 2, left: 120, cleared: false };
+  let clock = null, cycler = null;
+  const finish = (kind) => { clearInterval(clock); clearInterval(cycler); layer.close(); done(kind); };
+  const layer = fullScreen((k) => {
+    if (k === 'Escape') finish(null);
+    else if (st.tab !== 'clear' && (k === 'ArrowRight' || k === ' ')) pick(st.colour + 1);
+    else if (st.tab !== 'clear' && k === 'ArrowLeft') pick(st.colour - 1);
+    else layer.wake();
+  }, (wake) => { if (!layer.el.classList.contains('quiet') && st.tab !== 'clear') pick(st.colour + 1); wake(); });
+  layer.el.classList.add('burn');
+  const moving = h('div', { class: 'burnmove', hidden: true });
+  layer.el.prepend(moving);
+
+  const seg = (opts, now, set) => h('div', { class: 'seg' }, opts.map(([v, label]) => h('button', { class: v === now ? 'on' : '', onclick: () => set(v) }, label)));
+  const pick = (n) => { st.colour = (n + BURN_COLOURS.length) % BURN_COLOURS.length; draw(); };
+  const setTab = (t) => { st.tab = t; if (t === 'clear') st.left = st.minutes * 60; st.cycle = false; draw(); };
+  const applySpeed = () => { moving.style.animationDuration = `${(innerWidth / st.speed).toFixed(2)}s`; };
+  const time = () => `${Math.floor(st.left / 60)}:${String(st.left % 60).padStart(2, '0')}`;
+  const timeEl = h('b', { class: 'burntime' });
+
+  const draw = () => {
+    const clearing = st.tab === 'clear', colour = BURN_COLOURS[st.colour];
+    clearInterval(clock); clearInterval(cycler);
+    moving.hidden = !clearing;
+    moving.className = `burnmove ${st.pattern}`;
+    applySpeed();
+    layer.el.style.background = clearing ? '#000' : colour.bg;
+    const tabs = h('div', { class: 'bsteps' }, [['find', '1  Find'], ['clear', '2  Clear'], ['check', '3  Check']].map(([v, label]) => h('button', { class: v === st.tab ? 'on' : '', onclick: () => setTab(v) }, label)));
+    const dots = h('div', { class: 'bdots' }, BURN_COLOURS.map((c, i) => h('button', { class: i === st.colour ? 'on' : '', title: c.name, 'aria-label': c.name, style: `background:${c.bg}`, onclick: () => pick(i) })));
+    let row;
+    if (clearing) {
+      const speed = h('input', { type: 'range', min: BURN_SPEED.min, max: BURN_SPEED.max, step: 60, value: st.speed, 'aria-label': 'Speed' });
+      speed.addEventListener('input', () => { st.speed = +speed.value; applySpeed(); layer.wake(); });
+      timeEl.textContent = time();
+      row = [timeEl, seg([['strips', 'Strips'], ['gradient', 'Gradient']], st.pattern, (v) => { st.pattern = v; draw(); }),
+        seg(BURN_MINUTES.map((m) => [m, `${m} min`]), st.minutes, (v) => { st.minutes = v; st.left = v * 60; draw(); }),
+        h('label', { class: 'bspeed' }, 'Slow', speed, 'Fast')];
+      clock = setInterval(() => { st.left--; st.cleared = true; timeEl.textContent = time(); if (st.left <= 0) setTab('check'); }, 1000);
+    } else {
+      row = [dots, h('div', { class: 'scrtext' }, h('b', {}, colour.name), h('div', { class: 'look' }, st.tab === 'check' ? 'Look at the same spot as before. Is the mark gone?' : colour.look)),
+        h('button', { class: st.cycle ? 'on' : '', onclick: () => { st.cycle = !st.cycle; draw(); } }, 'Auto')];
+      if (st.cycle) cycler = setInterval(() => { st.colour = (st.colour + 1) % BURN_COLOURS.length; draw(); }, 3000);
+    }
+    const answers = { find: [h('button', { onclick: () => finish('') }, 'No mark'), h('button', { class: 'primary', onclick: () => setTab('clear') }, 'I see a mark')],
+      clear: [h('button', { class: 'primary', onclick: () => setTab('check') }, 'Check now')],
+      check: [h('button', { onclick: () => finish('Temporary burn') }, 'Gone or lighter'), h('button', { onclick: () => finish('Permanent burn') }, 'Still there'), h('button', { onclick: () => setTab('clear') }, 'Clear longer')] }[st.tab];
+    layer.bar.replaceChildren(h('div', { class: 'brow' }, tabs, h('div', { class: 'grow' }), answers, h('button', { onclick: () => finish(null) }, '✕ Close')), h('div', { class: 'brow' }, row));
   };
-  setSpeed(speed);
   draw();
-  layer.el.prepend(colours);
-  layer.bar.append(h('div', { class: 'scrtext' }, h('div', {}, h('b', {}, 'Clearing burn marks'), clock)), speeds,
-    h('button', { onclick: () => finish(true) }, 'Check now'), h('button', { onclick: () => finish(false) }, 'Close'));
-  timer = setInterval(() => { left--; draw(); if (left <= 0) finish(true); }, 1000);
 }

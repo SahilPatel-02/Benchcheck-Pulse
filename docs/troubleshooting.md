@@ -34,8 +34,8 @@ to the `LOGS` folder on the PULSEREPORT drive, *Restart dashboard* reloads the s
 
 | Reading | Where it comes from |
 |---|---|
-| Locks & MDM | The registry of the Windows on the drive (opened read-only), plus what the BIOS says about passwords and Absolute. Microsoft keeps the Autopilot list itself, so only Windows setup with internet proves that a unit is free. A BitLocker or wiped drive cannot be read. |
+| Locks & MDM | The registry of the Windows on the drive and of each user in it (opened read-only), plus what the BIOS says about passwords and Absolute. A school or work account that someone only signed in with is reported as an account, not as a lock. Red means the drive holds a company's Autopilot registration. Microsoft keeps the Autopilot list itself, so only Windows setup with internet proves that a unit is free. A BitLocker or wiped drive cannot be read. |
 | Ethernet | Only real network sockets. Modems and Wi-Fi are left out. "Cable link" needs both a carrier and a speed from the network chip, which is named next to it. |
 | GPS | Data sent by the GPS chip or the modem, with its checksum verified. Never from Wi-Fi. |
 | Battery | The battery's own chip. "Not reported" means that this battery does not tell. |
-| Rear camera on some tablets | A sensor wired to the Intel imaging chip. Pulse needs to know how each model wires it before it can show a picture. Until then, test it with the Windows Camera app. **Save camera details** in the Camera test writes the wiring (BIOS tables DSDT and SSDT, chip names, kernel messages) to `LOGS/camera_….zip` on the pen drive. |
+| Rear camera on some tablets | A sensor wired to the Intel imaging chip. For the CF-33 mk1, **Try the rear camera** in the Camera test loads drivers that Pulse builds itself (`/usr/src/pulse-camera`). It is experimental, Secure Boot must be off, and nothing loads until the button is pressed. On other models use the Windows Camera app. **Save camera details** writes the wiring (BIOS tables, chip names, kernel messages) to `LOGS/camera_….zip` on the pen drive. |

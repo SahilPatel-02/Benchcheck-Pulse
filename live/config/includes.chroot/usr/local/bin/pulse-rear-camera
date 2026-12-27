@@ -1,0 +1,23 @@
+#!/bin/sh
+# Starts the rear camera of a Panasonic CF-33 (first version) until the unit is restarted.
+# Pulse runs this only when someone presses "Try the rear camera" in the Camera test.
+# What it loads and where the wiring comes from: README.md next to the modules.
+MODULES=/usr/lib/pulse/rear-camera
+[ "$(cat /sys/class/dmi/id/sys_vendor)/$(cat /sys/class/dmi/id/product_name)" = "Panasonic Corporation/CF-33-1" ] \
+  || { echo "This is not a CF-33 of the first version."; exit 2; }
+[ -e /sys/bus/i2c/drivers/ov8858 ] && exit 0        # already started
+
+set -e
+# The normal versions of these two do not know this unit. Whatever uses them has to go first.
+for m in ipu3_cio2 ipu6_isys intel_ipu6_isys intel_ipu6 ipu_bridge intel_skl_int3472_tps68470; do
+  [ ! -d "/sys/module/$m" ] || rmmod "$m"
+done
+modprobe -a videodev mc v4l2-async v4l2-fwnode intel_skl_int3472_common
+insmod "$MODULES/clk-tps68470.ko"
+insmod "$MODULES/tps68470-regulator.ko"
+insmod "$MODULES/gpio-tps68470.ko"
+insmod "$MODULES/ov8858.ko"
+insmod "$MODULES/ipu-bridge.ko"
+insmod "$MODULES/intel_skl_int3472_tps68470.ko"
+modprobe ipu3-cio2
+modprobe ipu3-imgu

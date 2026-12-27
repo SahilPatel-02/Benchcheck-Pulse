@@ -130,13 +130,13 @@ def test_health_that_cannot_be_trusted_is_flagged(unit):
 
 # ---- cameras ----
 def test_windows_only_rear_camera(unit):
-    assert cameras.collect() == {"usb": [], "windows_only": None}
+    assert cameras.collect() == {"usb": [], "windows_only": None, "rear": None}
     put(unit, "/sys/bus/pci/devices/0000:00:14.3/vendor", "0x8086")
     put(unit, "/sys/bus/pci/devices/0000:00:14.3/device", "0x9d32")
     put(unit, "/sys/bus/acpi/devices/INT3477:00/status", "15")
     put(unit, "/sys/bus/acpi/devices/OVTI5648:00/status", "0")      # listed by the BIOS, not fitted
     put(unit, "/sys/class/video4linux/video0/name", "Integrated Webcam")
-    assert cameras.collect() == {"usb": ["Integrated Webcam"], "windows_only": {"sensors": ["OV8858"]}}
+    assert cameras.collect() == {"usb": ["Integrated Webcam"], "windows_only": {"sensors": ["OV8858"]}, "rear": None}
 
 
 def test_camera_details_hold_the_wiring_but_never_the_windows_key(unit, tmp_path):
@@ -148,3 +148,44 @@ def test_camera_details_hold_the_wiring_but_never_the_windows_key(unit, tmp_path
     assert name.startswith("camera_CF-33-1_")
     assert sorted(z.namelist()) == ["acpi/DSDT.aml", "acpi/SSDT1.aml", "acpi/dynamic/SSDT9.aml", "info.txt"]
     assert "CF-33-1" in z.read("info.txt").decode()
+
+
+class FakeJob:
+    def update(self, **_):
+        pass
+
+    def cancelled(self):
+        return False
+
+
+def test_rear_camera_is_only_offered_on_the_cf33_and_not_with_secure_boot(unit, monkeypatch):
+    put(unit, "/usr/lib/pulse/rear-camera/ov8858.ko")
+    put(unit, "/sys/class/dmi/id/sys_vendor", "Panasonic Corporation")
+    put(unit, "/sys/class/dmi/id/product_name", "CF-33-4")
+    assert cameras.rear_support() is None
+    put(unit, "/sys/class/dmi/id/product_name", "CF-33-1")
+    assert cameras.rear_support() == {"secure_boot": False}
+    put(unit, "/sys/firmware/efi/efivars/SecureBoot-8be4", "\x06\0\0\0\x01")
+    started = []
+    monkeypatch.setattr(cameras, "run", lambda cmd, **k: started.append(cmd) or (0, "", ""))
+    assert "Secure Boot" in cameras.rear_camera(FakeJob())["error"] and not started
+
+
+def test_rear_camera_takes_the_last_full_picture(unit, tmp_path, monkeypatch):
+    put(unit, "/usr/lib/pulse/rear-camera/ov8858.ko")
+    put(unit, "/sys/class/dmi/id/sys_vendor", "Panasonic Corporation")
+    put(unit, "/sys/class/dmi/id/product_name", "CF-33-1")
+    monkeypatch.setattr(cameras, "REAR_DIR", str(tmp_path / "rear"))
+    monkeypatch.setattr(cameras, "WIDTH", 4)
+    monkeypatch.setattr(cameras, "HEIGHT", 2)
+
+    def fake(cmd, **_):
+        if "--list" in cmd:
+            return 0, "Available cameras:\n1: Internal back camera (\\_SB_.PCI0.LNK0)", ""
+        if "--capture=30" in cmd:
+            for n, size in ((0, 12), (1, 12), (2, 5)):      # the last file was cut off
+                (tmp_path / "rear" / f"frame-{n}.bin").write_bytes(bytes(size))
+        return 0, "", ""
+    monkeypatch.setattr(cameras, "run", fake)
+    assert cameras.rear_camera(FakeJob())["verdict"] == "good"
+    assert cameras.last_frame(cameras.REAR_DIR).endswith("frame-1.bin")

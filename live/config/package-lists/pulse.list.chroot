@@ -48,6 +48,10 @@ alsa-ucm-conf
 pipewire-bin
 pulseaudio-utils
 
+# --- rear cameras behind Intel's imaging chip ---
+libcamera-tools
+libcamera-ipa
+
 # --- backend ---
 python3
 python3-fastapi

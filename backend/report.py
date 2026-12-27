@@ -120,7 +120,7 @@ TEMPLATE = """<!DOCTYPE html>
 {% if locks %}
 <h2>Company locks and MDM</h2>
 <table>
-<tr><th>Automatic check</th><td><span class="{{ {'locked':'fail','managed':'warn'}.get(locks.verdict,'untested') }}">{{ {'locked':'STRONG SIGNS OF A LOCK','managed':'COMPANY MANAGEMENT SIGNS FOUND','none':'NO LOCAL SIGNS FOUND'}.get(locks.verdict,'COULD NOT CHECK') }}</span></td></tr>
+<tr><th>Automatic check</th><td><span class="{{ {'locked':'fail','possible':'warn','managed':'warn'}.get(locks.verdict,'untested') }}">{{ {'locked':'STRONG SIGNS OF A LOCK','possible':'POSSIBLE LOCK, CHECK IN WINDOWS SETUP','managed':'WINDOWS JOINED TO A SCHOOL OR COMPANY (NOT A LOCK ON THE UNIT)','account':'NOT LOCKED, SCHOOL OR WORK ACCOUNT ADDED','none':'NO LOCAL SIGNS FOUND'}.get(locks.verdict,'COULD NOT CHECK') }}</span></td></tr>
 {% if locks.tags %}<tr><th>Tags</th><td>{{ locks.tags|map(attribute="label")|join(" · ") }}</td></tr>{% endif %}
 {% if locks.next %}<tr><th>Next step</th><td><b>{{ locks.next.title }}.</b> {{ locks.next.steps|join(" ") }}</td></tr>{% endif %}
 {% for f in locks.findings %}<tr><th>{{ f.title }}</th><td>{{ f.detail }}</td></tr>

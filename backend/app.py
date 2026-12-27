@@ -82,6 +82,15 @@ def get_cameras():
     return cameras.collect()
 
 
+@app.get("/api/cameras/rear.nv12")
+def rear_picture():
+    path = cameras.last_frame(cameras.REAR_DIR) if os.path.isdir(cameras.REAR_DIR) else None
+    if not path:
+        raise HTTPException(404)
+    with open(path, "rb") as f:
+        return Response(f.read(), media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/cameras/details")
 async def save_camera_details():
     target = report.find_target()

@@ -12,6 +12,7 @@ import re
 import time
 import zipfile
 
+from .. import jobs
 from ..util import exists, listdir, p, read, run
 
 # Intel imaging chips (PCI ids): IPU3, IPU6 and later.
@@ -32,7 +33,81 @@ def collect() -> dict:
         if m and read(f"/sys/bus/acpi/devices/{d}/status") == "15":
             hid = m.group(1)
             sensors.append(SENSORS.get(hid) or (f"OV{hid[4:].lstrip('0')}" if hid.startswith("OVTI") else hid))
-    return {"usb": working, "windows_only": {"sensors": sorted(set(sensors))} if imaging or sensors else None}
+    return {"usb": working, "windows_only": {"sensors": sorted(set(sensors))} if imaging or sensors else None,
+            "rear": rear_support()}
+
+
+# ---------------- the CF-33 rear camera (see /usr/lib/pulse/rear-camera/README.md) ----------------
+MODULES = "/usr/lib/pulse/rear-camera"
+REAR_DIR = "/run/pulse-rear"
+WIDTH, HEIGHT = 1280, 720
+_last_log = []
+
+
+def secure_boot() -> bool:
+    for name in listdir("/sys/firmware/efi/efivars"):
+        if name.startswith("SecureBoot-"):
+            try:
+                with open(p(f"/sys/firmware/efi/efivars/{name}"), "rb") as f:
+                    return f.read()[-1:] == b"\x01"
+            except OSError:
+                return False
+    return False
+
+
+def rear_support():
+    """None, or {"secure_boot": ...} when Pulse has rear camera drivers for this model."""
+    dmi = "/sys/class/dmi/id"
+    if (read(f"{dmi}/sys_vendor"), read(f"{dmi}/product_name")) != ("Panasonic Corporation", "CF-33-1") or not exists(f"{MODULES}/ov8858.ko"):
+        return None
+    return {"secure_boot": secure_boot()}
+
+
+def _step(cmd, timeout):
+    rc, out, err = run(cmd, timeout=timeout)
+    text = "\n".join(t.strip() for t in (out, err) if t and t.strip())
+    _last_log.append(f"$ {' '.join(cmd)}\n{text}\n(exit {rc})")
+    return rc, text
+
+
+def last_frame(folder: str):
+    """The newest complete NV12 picture. The first ones are dark, because the exposure still adjusts."""
+    size = WIDTH * HEIGHT * 3 // 2
+    files = sorted(f for f in os.listdir(folder) if f.endswith(".bin") and os.path.getsize(os.path.join(folder, f)) == size)
+    return os.path.join(folder, files[-1]) if files else None
+
+
+@jobs.register("rear_camera")
+def rear_camera(job: jobs.Job, target: str = ""):
+    """Starts the drivers if needed and takes one picture."""
+    support = rear_support()
+    if not support:
+        return {"verdict": "unknown", "error": "Pulse has no rear camera drivers for this model."}
+    if support["secure_boot"]:
+        return {"verdict": "unknown", "error": "Secure Boot is on, and it blocks these drivers. Turn it off in the BIOS setup for this test."}
+    _last_log.clear()
+    job.update(message="Starting the camera…", progress=10)
+    rc, _ = _step(["pulse-rear-camera"], 40)
+    if rc != 0:
+        return {"verdict": "unknown", "error": "The camera drivers did not start."}
+    listed = ""
+    for _ in range(8):
+        listed = _step(["cam", "--list"], 20)[1]
+        if re.search(r"^\s*1:", listed, re.M) or job.cancelled():
+            break
+        time.sleep(1)
+    number = next((m.group(1) for m in re.finditer(r"^\s*(\d+):(.*)$", listed, re.M) if "LNK0" in m.group(2) or "back" in m.group(2).lower()), None)
+    if not number:
+        return {"verdict": "unknown", "error": "The drivers started, but the camera did not answer."}
+    job.update(message="Taking a picture…", progress=60)
+    os.makedirs(REAR_DIR, exist_ok=True)
+    for f in os.listdir(REAR_DIR):
+        os.remove(os.path.join(REAR_DIR, f))
+    _step(["cam", "--camera", number, "--stream", f"role=viewfinder,width={WIDTH},height={HEIGHT},pixelformat=NV12",
+           "--capture=30", f"--file={REAR_DIR}/frame-#.bin"], 40)
+    if not last_frame(REAR_DIR):
+        return {"verdict": "unknown", "error": "The camera answered, but no picture arrived."}
+    return {"verdict": "good", "width": WIDTH, "height": HEIGHT}
 
 
 ACPI = "/sys/firmware/acpi/tables"
@@ -45,7 +120,7 @@ DETAIL_COMMANDS = [
                                 "node=$(readlink $d/physical_node)\";; esac; done"]),
     ("I2C devices", ["sh", "-c", "for d in /sys/bus/i2c/devices/*; do echo \"$(basename $d) $(cat $d/name) driver=$(readlink $d/driver)\"; done"]),
     ("Kernel options", ["sh", "-c", "grep -E 'IPU|INT3472|TPS68470|VIDEO_OV|MODULE_SIG|LOCKDOWN' /boot/config-$(uname -r)"]),
-    ("Kernel messages", ["sh", "-c", "dmesg | grep -iE 'ipu|cio2|int34|tps68470|ov[0-9]{4}|camera|i2c'"]),
+    ("Kernel messages", ["sh", "-c", "dmesg | grep -iE 'ipu|cio2|int34|tps68470|ov[0-9]{4}|camera|i2c|clk|regulator|module|imgu'"]),
 ]
 
 
@@ -63,6 +138,8 @@ def save_details(folder: str) -> str:
     for title, cmd in DETAIL_COMMANDS:
         _, out, err = run(cmd, timeout=20)
         info.append(f"\n===== {title}\n{(out or err or '').strip()}")
+    if _last_log:
+        info.append("\n===== Last try with the rear camera\n" + "\n".join(_last_log))
     with zipfile.ZipFile(os.path.join(folder, name), "w", zipfile.ZIP_DEFLATED) as z:
         for sub in ("", "/dynamic"):
             for t in listdir(ACPI + sub):

@@ -12,18 +12,16 @@ const TESTS = {};                    // tileKey -> open() function (filled by te
 
 const TILE_LABELS = {
   battery: 'Battery', storage: 'Storage', memory: 'Memory', cpu: 'Processor & cooling',
-  keyboard: 'Keyboard', kbdlight: 'Keyboard light', trackpad: 'Trackpad', touch: 'Touch & pen',
+  keyboard: 'Keyboard', kbdlight: 'Keyboard light', trackpad: 'Mouse & touchpad', touch: 'Touch & pen',
   screen: 'Screen', camera: 'Camera', audio: 'Sound', ports: 'Ports', radios: 'Wireless',
   locks: 'Locks & MDM', system: 'System details', parts: 'Parts & QR labels',
 };
+// The tests for every unit come first, in the order a technician works. The rest is for when it is needed.
 const GROUPS = [
-  ['First check', ['locks']],
-  ['Power & storage', ['battery', 'storage', 'memory', 'cpu']],
-  ['Input', ['keyboard', 'kbdlight', 'trackpad', 'touch']],
-  ['Display & sound', ['screen', 'camera', 'audio']],
-  ['Connections', ['ports', 'radios']],
-  ['Unit', ['system', 'parts']],
+  ['Main tests', 'main', ['locks', 'screen', 'touch', 'keyboard', 'trackpad', 'kbdlight', 'battery', 'storage', 'ports', 'radios', 'camera', 'audio']],
+  ['When needed', 'extra', ['memory', 'cpu', 'system', 'parts']],
 ];
+const OPTIONAL_TILES = new Set(['memory', 'cpu']);   // long tests: not part of the progress or the Next button
 const INFO_TILES = new Set(['system', 'parts']);     // records, not pass/fail tests
 const ICONS = {                                      // simple 24x24 line icons
   battery: '<rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2M6 10v4M10 10v4"/>',
@@ -170,9 +168,9 @@ function autoState(key) {
       const l = S.locks;
       if (!l) return { status: 'untested', lines: 'Looking for company locks…' };
       const tags = l.tags || [], pick = (st) => tags.filter((t) => t.state === st).map((t) => t.label);
-      const first = { none: ['No signs of a lock found'], unknown: ['Could not check for MDM'] }[l.verdict] || [];
-      const lines = [...first, ...pick('bad'), ...pick('warn')].slice(0, 2).join('\n');
-      return { status: { locked: 'fail', none: 'untested' }[l.verdict] || 'warn', lines: lines || 'Tap to see the result' };
+      const first = { none: ['No signs of a lock found'], unknown: ['Could not check for MDM'], account: ['Not locked'] }[l.verdict] || [];
+      const lines = [...first, ...pick('bad'), ...pick('info'), ...pick('warn')].slice(0, 2).join('\n');
+      return { status: { locked: 'fail', none: 'untested', account: 'untested' }[l.verdict] || 'warn', lines: lines || 'Tap to see the result' };
     }
     case 'kbdlight': return { status: 'untested', lines: sm.leds.keyboard.length ? 'Backlight levels' : 'Test with the Fn key' };
     case 'screen': return { status: 'untested', lines: (sm.system.displays || []).map((d) => d.resolution).filter(Boolean).join(' · ') || 'Colours, burn-in, defects' };
@@ -187,10 +185,10 @@ function autoState(key) {
 function renderTiles() {
   const root = $('#tiles');
   root.replaceChildren();
-  for (const [title, keys] of GROUPS) {
+  for (const [title, name, keys] of GROUPS) {
     const shown = keys.filter(tileVisible);
     if (!shown.length) continue;
-    root.append(h('section', { class: 'group' }, h('h2', {}, title), h('div', { class: 'tiles' }, shown.map((key) => {
+    root.append(h('section', { class: `group ${name}` }, h('h2', {}, title), h('div', { class: 'tiles' }, shown.map((key) => {
       const auto = autoState(key);
       const manual = S.results[key];
       const status = manual ? manual.status : auto.status;
@@ -218,17 +216,17 @@ function renderHero() {
     ['Display', (sm.system.displays || []).map((x) => x.resolution).filter(Boolean).join(' · ') || '—'],
     ['Battery', health],
   ];
-  const keys = GROUPS.flatMap(([, k]) => k).filter((k) => tileVisible(k) && !INFO_TILES.has(k));
-  const done = keys.filter((k) => S.results[k]), failed = keys.filter((k) => S.results[k]?.status === 'fail');
+  const keys = GROUPS.flatMap(([, , k]) => k).filter((k) => tileVisible(k) && !INFO_TILES.has(k) && !OPTIONAL_TILES.has(k));
+  const done = keys.filter((k) => S.results[k]), failed = Object.keys(S.results).filter((k) => S.results[k].status === 'fail');
   const next = keys.find((k) => !S.results[k] && autoState(k).status !== 'na');     // the guided order
   const passed = done.filter((k) => S.results[k].status !== 'fail');
   const model = `${d.sys_vendor || ''} ${d.product_name || ''}`.trim();
   hero.replaceChildren(
     h('div', { class: 'unit' }, h('h1', {}, model || 'Unknown unit'), d.product_serial ? h('span', { class: 'sn' }, `S/N ${d.product_serial}`) : null,
-      { locked: h('span', { class: 'lockflag' }, 'Company lock found'), managed: h('span', { class: 'lockflag maybe' }, 'Managed by a company') }[S.locks?.verdict] || null),
+      { locked: h('span', { class: 'lockflag' }, 'Company lock found'), possible: h('span', { class: 'lockflag maybe' }, 'Possible lock'), managed: h('span', { class: 'lockflag maybe' }, 'School or company Windows') }[S.locks?.verdict] || null),
     h('div', { class: 'specs' }, specs.map(([k, v]) => h('div', { class: 'spec' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v)))),
     h('div', { class: 'prog' }, h('div', { class: 'big' }, `${done.length}`, h('small', {}, ` of ${keys.length} checked`)),
-      h('div', { class: 'meter2' }, h('i', { class: 'p', style: `width:${keys.length ? passed.length / keys.length * 100 : 0}%` }), h('i', { class: 'f', style: `width:${keys.length ? failed.length / keys.length * 100 : 0}%` })),
+      h('div', { class: 'meter2' }, h('i', { class: 'p', style: `width:${keys.length ? passed.length / keys.length * 100 : 0}%` }), h('i', { class: 'f', style: `width:${keys.length ? done.filter((k) => S.results[k].status === 'fail').length / keys.length * 100 : 0}%` })),
 next ? h('button', { class: 'primary next', onclick: () => TESTS[next]() }, `Next: ${TILE_LABELS[next]}`)
         : h('button', { class: 'primary next', onclick: () => TESTS.grade() }, 'All checked: Grade & Save'),
       failed.length ? h('div', { class: 'sub bad' }, `Failed: ${failed.map((k) => TILE_LABELS[k]).join(', ')}`) : null));
