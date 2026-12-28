@@ -101,6 +101,12 @@ sleep 3
 console_ok || { fail="$fail console(no working shell)"; fold -w 80 /dev/vcs2 > "$OUT"; }
 chvt 1; sleep 2
 systemctl is-active --quiet pulse-kiosk && pgrep -x chromium >/dev/null || fail="$fail console(dashboard gone after switching back)"
+# A few more switches: the browser must not crash or restart, which one switch alone does not always show.
+for n in 1 2 3 4; do chvt 2; sleep 2; chvt 1; sleep 4; done
+crashes=$(journalctl -b -u pulse-kiosk --no-pager | grep -c "GPU process exited")
+restarts=$(systemctl show -p NRestarts --value pulse-kiosk)
+[ "$crashes" = 0 ] && [ "$restarts" = 0 ] \
+  || fail="$fail dashboard($crashes drawing crashes, $restarts restarts while switching screens)"
 
 if [ -z "$fail" ]; then say "PASS"; else say "FAIL$fail"; exit 1; fi
 

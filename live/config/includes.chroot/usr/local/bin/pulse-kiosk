@@ -64,7 +64,10 @@ if ! have_gpu; then
   export DISPLAY=:0
   # There is no window manager here, so tell the browser how big the screen is.
   size=$(xdpyinfo | sed -n 's/^ *dimensions: *\([0-9]*\)x\([0-9]*\) .*/\1,\2/p')
-  dashboard chromium --ozone-platform=x11 --disable-gpu --window-position=0,0 --window-size="${size:-1024,768}"
+  # Draw with the browser's own software renderer (SwiftShader). With --disable-gpu instead, its drawing
+  # process crashes when the screen switches to the console and back, until the browser gives up.
+  dashboard chromium --ozone-platform=x11 --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader \
+    --window-position=0,0 --window-size="${size:-1024,768}"
   exit
 fi
 
