@@ -19,6 +19,9 @@ def rfkill():
 # A mobile data modem also shows up as a "network card" and can claim a link with no cable at all.
 MODEM_DRIVERS = {"cdc_mbim", "qmi_wwan", "huawei_cdc_ncm", "sierra_net", "cdc_ether", "cdc_ncm", "rndis_host", "ipheth",
                  "mtk_t7xx", "iosm", "mhi_net", "thunderbolt-net"}
+# These two drivers also run ordinary USB network adapters. Only the maker tells an adapter from a modem.
+ADAPTER_DRIVERS = {"cdc_ether", "cdc_ncm"}
+ADAPTER_MAKERS = {"0b95", "0bda", "17ef", "413c", "03f0", "2357", "13b1", "050d", "0424", "045e", "04da", "20f4"}
 _chip_names = {}
 
 
@@ -46,13 +49,19 @@ def _chip_name(n):
     return _chip_names[n]
 
 
+def _is_modem(base, driver):
+    if driver in ADAPTER_DRIVERS and (read(f"{base}/device/../idVendor", "") or "").lower() in ADAPTER_MAKERS:
+        return False
+    return driver in MODEM_DRIVERS
+
+
 def ethernet():
     """Real network sockets, the chip behind each, and whether a cable link is up."""
     out = []
     for n in listdir("/sys/class/net"):
         base = f"/sys/class/net/{n}"
         driver = _link_name(f"{base}/device/driver")
-        if (not exists(f"{base}/device") or _is_wifi(n) or n.startswith("ww") or driver in MODEM_DRIVERS
+        if (not exists(f"{base}/device") or _is_wifi(n) or n.startswith("ww") or _is_modem(base, driver)
                 or "DEVTYPE=" in (read(f"{base}/uevent", "") or "") or read(f"{base}/type", "1") != "1"):
             continue
         if not int(read(f"{base}/flags", "0x0") or "0x0", 16) & 1:  # not switched on yet

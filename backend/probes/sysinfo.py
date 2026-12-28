@@ -2,7 +2,8 @@
 import re
 import shlex
 
-from ..util import listdir, read, run
+from ..util import listdir, p, read, run
+from . import edid
 
 DMI_FIELDS = [
     "sys_vendor", "product_name", "product_version", "product_serial", "product_sku",
@@ -25,7 +26,12 @@ def dmi():
 def cpu():
     txt = read("/proc/cpuinfo", "") or ""
     models = [l.split(":", 1)[1].strip() for l in txt.splitlines() if l.startswith("model name")]
-    return {"model": models[0] if models else "Unknown", "threads": len(models)}
+    cores = set()
+    for block in txt.split("\n\n"):
+        f = {k.strip(): v.strip() for k, v in (l.split(":", 1) for l in block.splitlines() if ":" in l)}
+        if "core id" in f:
+            cores.add((f.get("physical id"), f["core id"]))
+    return {"model": models[0] if models else "Unknown", "threads": len(models), "cores": len(cores) or None}
 
 
 def parse_dmidecode_memory(text: str):
@@ -95,6 +101,7 @@ def gpu():
 
 
 def displays():
+    """Connected screens, the built-in one first."""
     out = []
     for d in listdir("/sys/class/drm"):
         if "-" not in d:
@@ -102,8 +109,15 @@ def displays():
         if read(f"/sys/class/drm/{d}/status") != "connected":
             continue
         modes = (read(f"/sys/class/drm/{d}/modes", "") or "").splitlines()
-        out.append({"connector": d.split("-", 1)[1], "resolution": modes[0] if modes else ""})
-    return out
+        try:
+            with open(p(f"/sys/class/drm/{d}/edid"), "rb") as f:
+                about = edid.parse(f.read())
+        except OSError:
+            about = {}
+        connector = d.split("-", 1)[1]
+        out.append({"connector": connector, "resolution": modes[0] if modes else "",
+                    "built_in": connector.startswith(("eDP", "LVDS", "DSI")), **about})
+    return sorted(out, key=lambda x: not x["built_in"])
 
 
 def collect():

@@ -77,9 +77,10 @@ def test_only_real_network_sockets_and_only_a_real_link(unit):
     card(unit, "enx0011", "r8152", "1", "1000", bus="usb")
     card(unit, "wwan0", "cdc_mbim", "1", "-1", bus="usb")               # the 4G modem
     card(unit, "enp0s20f0u3", "cdc_ether", "1", "425", bus="usb")       # a modem posing as a network card
+    card(unit, "enx00e0", "cdc_ncm", "0", "-1", bus="usb", **{"device/../idVendor": "0b95"})      # an ASIX network adapter
     card(unit, "wlp1s0", "iwlwifi", "1", "-1", uevent="DEVTYPE=wlan")
-    got = [(p["name"], p["now"]) for p in ports.collect()["ports"]]
-    assert got == [("Ethernet", False), ("Ethernet (dock or USB adapter)", True)]
+    got = [(p["name"], p["now"]) for p in ports.other_ports(False)]
+    assert got == [("Ethernet", False), ("Ethernet (dock or USB adapter)", True), ("Ethernet (dock or USB adapter) 2", False)]
 
 
 def test_a_link_without_a_speed_is_not_a_link(unit):

@@ -82,6 +82,7 @@ if grep -qw nomodeset /proc/cmdline; then  # which basic display safe mode ended
 fi
 
 check ports  /api/ports  '"ports"'
+check facts  /api/facts  '"cameras"'
 check doctor /api/doctor '"checks"'
 
 # Nothing may fail at start-up (a "[FAILED]" line at boot worries people and hides real faults).

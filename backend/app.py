@@ -13,7 +13,7 @@ from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
 from . import doctor, hotkeys, jobs, labels, profiles, report
-from .probes import (audio, battery, cameras, cpu_stress, disk_tests, gps, input_events, leds, locks, memtest,  # noqa: F401
+from .probes import (audio, battery, cameras, cpu_stress, disk_tests, facts, gps, input_events, leds, locks, memtest,  # noqa: F401
                      ports, radios, storage, sysinfo)
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
@@ -27,7 +27,9 @@ _locks_lock = asyncio.Lock()
 @app.on_event("startup")
 def _start():
     global _ports
-    _ports = ports.Tracker()
+    dmi = sysinfo.dmi()
+    _ports = ports.Tracker(settings=ports.Settings(lambda: os.path.join(report.find_target()["dir"], "SETTINGS"),
+                                                   f"{dmi['sys_vendor']} {dmi['product_name']}".strip()))
     hotkeys.start()
     threading.Thread(target=gps.find_internal, daemon=True).start()
 
@@ -50,6 +52,11 @@ async def summary():
         "rfkill": radios.rfkill(),
         "wifi": radios.wifi_interfaces(),
     }
+
+
+@app.get("/api/facts")
+async def get_facts():
+    return await asyncio.to_thread(facts.collect)
 
 
 @app.get("/api/battery")
@@ -125,6 +132,13 @@ def get_ports():
 @app.post("/api/ports/reset")
 def reset_ports():
     _ports.reset()
+    return _ports.state()
+
+
+@app.post("/api/ports/correct")
+def correct_ports(body: dict = Body(...)):
+    """The technician corrects the list for this model: {"usb": 3}, {"hide": "video:HDMI"} or {"show_all": true}"""
+    _ports.correct(usb=body.get("usb"), hide=body.get("hide"), show_all=bool(body.get("show_all")))
     return _ports.state()
 
 

@@ -100,29 +100,51 @@ TESTS.parts = async () => {
 };
 
 const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`);
+JOB_DONE.charge_test = () => {};
+const chargeText = () => { const r = S.jobs.charge?.result; return r?.avg_w ? `charges at ${Math.round(r.avg_w)} W${r.max_w ? ` (${r.max_w} W charger)` : ''}` : ''; };
+
+// The power going into the battery during the test, one bar a second.
+function powerChart(series, top) {
+  const max = Math.max(10, top || 0, ...series);
+  return h('div', { class: 'powerchart', role: 'img', 'aria-label': `Power into the battery, now ${series[series.length - 1] || 0} watts` },
+    series.map((w) => h('i', { style: `height:${Math.max(2, Math.max(0, w) / max * 100)}%` })));
+}
+
 TESTS.battery = () => {
-  const body = h('div');
+  const now = h('div'), test = h('div'), packs = h('div');
+  const stat = (k, v, cls = '') => h('div', { class: 'bstat' }, h('div', { class: 'k' }, k), h('div', { class: `v ${cls}` }, v));
   const draw = () => {
-    const b = S.summary.battery;
-    body.replaceChildren(
-      h('p', { class: 'muted' }, 'Health = full-charge capacity ÷ design capacity. 80% or more is good, 60–80% is worn, under 60% should be replaced. To check charging, unplug and replug AC and watch the status change. All numbers come from the chip inside the battery.'),
-      h('p', {}, 'AC adapter: ', h('b', { class: b.ac_online ? 'good' : 'warnc' }, b.ac_online === null ? 'unknown' : b.ac_online ? 'connected' : 'not connected')),
-      ...(b.packs.length ? b.packs.map((p) => h('div', { class: 'section' }, h('h4', {}, batteryName(b.packs.indexOf(p), b.packs.length)), kv([
-        ['Health', h('b', { class: { good: 'good', warn: 'warnc', bad: 'bad' }[p.verdict] || '' }, `${p.health_pct ?? '?'}%`)],
-        ['Capacity (full / design)', `${p.full ?? '?'} / ${p.design ?? '?'} ${p.unit}`],
-        ['Charge', `${p.charge_pct ?? '?'}% (${p.now ?? '?'} ${p.unit})`], ['Status', p.status],
-        [p.status === 'Charging' ? 'Charging at' : 'Power use', p.watts ? `${p.watts} W${p.minutes ? ` · about ${duration(p.minutes)} until ${p.status === 'Charging' ? 'full' : 'empty'}` : ''}` : 'nothing flowing right now'],
-        p.charge_limit_pct && p.charge_limit_pct < 100 && ['Charge limit', `Set to stop at ${p.charge_limit_pct}% (battery saver in the BIOS or Windows, not a fault)`],
-        ['Cycle count', p.cycles ?? 'not reported by this battery'],
-        ['Voltage', p.voltage_v ? `${p.voltage_v} V now${p.design_voltage_v ? `, ${p.design_voltage_v} V rated` : ''}` : '—'],
-        ['Battery pack', [p.manufacturer, p.model].filter(Boolean).join(' ') || 'not reported'], ['Type', p.technology || 'not reported'],
-        ['Serial number', p.serial || 'not reported'], ['Made on', p.made_on || 'not reported'],
-      ].filter(Boolean)), p.note ? h('p', { class: 'warnc small' }, p.note) : null)) : [h('p', { class: 'bad' }, 'No battery detected.')]));
+    const b = S.summary.battery, many = b.packs.length > 1;
+    if (!b.packs.length) { now.replaceChildren(h('p', { class: 'bad' }, 'No battery found.')); return; }
+    now.replaceChildren(...b.packs.map((p, i) => h('div', { class: `bnow ${p.state || ''}` }, many ? h('h4', {}, batteryName(i, 2)) : null,
+      h('div', { class: 'bstats' }, stat('Health', `${p.health_pct ?? '?'}%`, { good: 'good', warn: 'warnc', bad: 'bad' }[p.verdict]), stat('Charge', `${p.charge_pct ?? '?'}%`),
+        stat({ Charging: 'Going in', Discharging: 'Coming out' }[p.status] || 'Power', p.watts ? `${p.watts} W` : '0 W'), stat('Cycles', p.cycles ?? 'Not reported')),
+      h('div', { class: 'bmeter' }, h('i', { style: `width:${p.charge_pct || 0}%` })),
+      h('p', { class: 'bstate' }, `${p.state_text || p.status}.`, p.minutes ? ` About ${duration(p.minutes)} until ${p.status === 'Charging' ? 'full' : 'empty'}.` : ''))),
+      h('p', {}, h('b', {}, 'Charger: '), b.charger?.text || (b.ac_online ? 'Connected' : 'Not connected')));
+
+    const j = S.jobs.charge, r = j?.result;
+    const start = h('button', { class: 'primary', disabled: !b.ac_online, onclick: async () => { try { await startJob('charge', 'charge_test'); } catch (_) {} draw(); } }, j ? 'Test again' : 'Start charging test');
+    test.replaceChildren(...(j?.status === 'running'
+      ? [progressBar(j), h('p', {}, h('b', {}, j.message)), powerChart(j.series || [], b.charger?.max_w), h('button', { class: 'fail', onclick: () => stopJob('charge') }, 'Stop')]
+      : [r && !r.error && r.series?.length ? powerChart(r.series.slice(-120), r.max_w) : null,
+        r ? h('p', { class: r.error ? 'warnc' : vClass(r.verdict) }, h('b', {}, r.error || r.text)) : null,
+        r?.lifted ? h('p', { class: 'small muted' }, 'The battery saver was switched off for the test and is on again.') : null,
+        h('p', { class: 'muted' }, b.ac_online ? 'Measures for one minute how much power goes into the battery. To compare chargers, test with one, swap, then test again.' : 'Plug a charger in to start.'), start].filter(Boolean)));
+
+    packs.replaceChildren(...b.packs.map((p, i) => h('div', {}, many ? h('h4', {}, batteryName(i, 2)) : null, kv([
+      ['Capacity now / when new', `${p.full ?? '?'} / ${p.design ?? '?'} ${p.unit}`], ['Charge', `${p.now ?? '?'} ${p.unit}`],
+      ['Voltage', p.voltage_v ? `${p.voltage_v} V now${p.design_voltage_v ? `, ${p.design_voltage_v} V rated` : ''}` : 'Not reported'],
+      ['Battery pack', [p.manufacturer, p.model].filter(Boolean).join(' ') || 'Not reported'], p.technology && ['Type', p.technology],
+      p.serial && ['Serial number', p.serial], p.made_on && ['Made on', p.made_on],
+    ]), p.note ? h('p', { class: 'warnc small' }, p.note) : null)));
   };
   draw();
-  const t = setInterval(async () => { S.summary.battery = await api('/api/battery'); draw(); }, 3000);
-  const ref = openModal({ title: 'Battery', body, onClose: () => clearInterval(t) });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('battery', () => S.summary.battery.packs.map((p, i, a) => `${batteryName(i, a.length)} ${p.health_pct ?? '?'}%`).join(', '), ref)));
+  const t = setInterval(async () => { try { S.summary.battery = await api('/api/battery'); } catch (_) { return; } if (!pressing) draw(); }, 1500);
+  const ref = openModal({ title: 'Battery', body: h('div', {}, now, h('div', { class: 'card' }, h('h4', {}, 'Charging speed'), test),
+    h('div', { class: 'section' }, h('h4', {}, 'Details'), packs),
+    h('p', { class: 'small muted' }, 'Health is what the battery holds now compared with when it was new. 80% or more is good, below 60% replace it.')), onClose: () => clearInterval(t) });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('battery', () => joinFacts(S.summary.battery.packs.map((p, i, a) => `${a.length > 1 ? batteryName(i, a.length) + ' ' : ''}${p.cycles != null ? p.cycles + ' cycles' : 'Tested'}`).join(', '), chargeText()), ref)));
 };
 
 // Live-updating modal: draw() is called now and every second until the modal closes.
@@ -411,7 +433,7 @@ TESTS.screen = () => {
   drawGrade();
 
   const swatches = (steps) => h('div', { class: 'swatches' }, ...steps.map((s, i) => h('button', { class: 'swatch', onclick: () => runScreenSteps(steps, i) },
-    h('i', { style: `background:${stepBackground(s)}` }), s.name)));
+    h('i', { style: `background:${stepBackground(s)}` }), h('span', {}, s.name))));
   const card = (title, text, ...rest) => h('div', { class: 'scrcard' }, h('h4', {}, title), h('p', { class: 'muted' }, text), ...rest);
 
   const result = h('p', { class: 'small muted' });
@@ -423,15 +445,18 @@ TESTS.screen = () => {
     result.textContent = { 'Temporary burn': 'Noted: temporary burn. It got lighter.', 'Permanent burn': 'Noted: permanent burn. It did not change.' }[kind] || 'Noted: no burn.';
   });
 
+  const panel = (S.summary.system.displays || [])[0];
   const body = h('div', {},
+    panel ? h('p', { class: 'muted' }, joinFacts(panel.inches && `${panel.inches.toFixed(1)} inch`, panel.resolution.replace('x', ' × '), panel.hz && `up to ${panel.hz} Hz`,
+      joinFacts([panel.maker, panel.model].filter(Boolean).join(' ')), panel.bits && `${panel.bits}-bit colour`, panel.made && `made in ${panel.made}`)) : null,
     h('div', { class: 'scrgrid' },
       card('1. Colours', 'Look for blemishes, dead pixels, yellow lines and burn marks.', swatches(SCREEN_COLOURS),
         h('button', { class: 'primary', onclick: () => runScreenSteps(SCREEN_COLOURS) }, 'Start colours')),
       card('2. Pictures', 'Burn marks and tints often show better on a real scene.', swatches(SCREEN_PICTURES),
         h('button', { class: 'primary', onclick: () => runScreenSteps(SCREEN_PICTURES) }, 'Start pictures')),
-      card('3. Burn', 'Find a burn mark, run moving colours over it, then look again. A temporary mark gets lighter. A permanent one stays.',
+      card('3. Clear burn', 'Seen a mark? Moving colours clear a temporary one in a few minutes. A permanent one stays.',
         h('div', { class: 'burnpreview' }, h('div', { class: 'burnmove strips' })),
-        h('button', { class: 'primary', onclick: startBurn }, 'Start burn test'), result)),
+        h('button', { class: 'primary', onclick: startBurn }, 'Start moving colours'), result)),
     leds.length ? h('div', { class: 'section' }, h('h4', {}, 'Brightness (test at full)'), ...leds.map((l) => {
       const slider = h('input', { type: 'range', min: 5, max: 100, value: Math.round(l.value / l.max * 100) });
       slider.addEventListener('input', () => api('/api/backlight', { method: 'POST', body: { name: l.name, percent: +slider.value } }));
@@ -632,32 +657,38 @@ const PORT_ICONS = {
 TESTS.ports = () => {
   const manual = new Set();
   let data = { ports: [] }, alive = true;
-  const grid = h('div', { class: 'portgrid' });
-  const head = h('div', { class: 'kbprog' });
-  const warn = h('div');
+  const grid = h('div', { class: 'portgrid' }), head = h('div', { class: 'kbprog' }), count = h('div', { class: 'portcount' });
   const isOk = (p) => p.ok || manual.has(p.id);
+  const send = async (path, body) => { try { data = await api(path, { method: 'POST', body }); S.ports = data; } catch (_) { return; } if (alive) draw(); };
+  const fix = (body) => send('/api/ports/correct', body);
   const draw = () => {
     const ok = data.ports.filter(isOk).length;
     head.replaceChildren(h('b', { class: 'kbcount' }, `${ok} of ${data.ports.length} ports work`),
       h('div', { class: 'meter2' }, h('i', { style: `width:${data.ports.length ? ok / data.ports.length * 100 : 0}%` })));
-    warn.replaceChildren(data.uncertain && data.ports.length ? h('p', { class: 'warnc small' }, 'This unit does not say which USB ports are on the outside, so the list may include an internal one.') : '');
+    count.replaceChildren(h('div', {}, h('b', {}, 'How many normal USB ports does this unit have?'),
+      h('div', { class: 'small muted' }, data.usb_corrected ? 'Set by you and remembered for this model.' : 'Laptops often report this wrong. Count them, and Pulse remembers it for this model.')),
+      h('div', { class: 'stepper' }, h('button', { 'aria-label': 'One less', disabled: data.usb_count <= 0, onclick: () => fix({ usb: data.usb_count - 1 }) }, '−'), h('b', {}, data.usb_count ?? '…'),
+        h('button', { 'aria-label': 'One more', onclick: () => fix({ usb: data.usb_count + 1 }) }, '+')),
+      data.hidden ? h('button', { class: 'ghost', onclick: () => fix({ show_all: true }) }, `Show ${plural(data.hidden, 'removed port')}`) : '');
     grid.replaceChildren(...data.ports.map((p) => h('div', { class: 'port' + (isOk(p) ? ' ok' : '') + (p.manual ? ' manual' : ''), 'data-id': p.id,
       onclick: p.manual ? () => { manual.has(p.id) ? manual.delete(p.id) : manual.add(p.id); draw(); } : null },
       h('span', { class: 'ico', html: `<svg viewBox="0 0 24 24" aria-hidden="true">${PORT_ICONS[p.kind] || PORT_ICONS.usb}</svg>` }),
       h('div', {}, h('div', { class: 'pname' }, p.name), h('div', { class: 'pdetail' }, p.detail)),
-      h('span', { class: 'state' }, isOk(p) ? '✓ Works' : p.manual ? 'Tap when OK' : 'Waiting'))));
+      isOk(p) || p.kind === 'usb' ? h('span', { class: 'state' }, isOk(p) ? '✓ Works' : 'Waiting')
+        : h('div', { class: 'pside' }, h('span', { class: 'state' }, p.manual ? 'Tap when OK' : 'Waiting'),
+          h('button', { class: 'plain', onclick: (e) => { e.stopPropagation(); fix({ hide: p.id }); } }, 'Not on this unit')))));
   };
-  const load = async () => { try { data = await api('/api/ports'); } catch (_) { return; } if (alive) draw(); };
+  const load = async () => { let d; try { d = await api('/api/ports'); } catch (_) { return; } if (!alive || pressing) return; S.ports = data = d; draw(); };
   load();
   const timer = setInterval(load, 1200);
   const body = h('div', {},
-    h('p', { class: 'muted' }, 'Plug something into each port. A port turns green when it works and stays green after you unplug. Use a USB 3 stick to see the fast speed. Move it from port to port.'),
-    head, warn, grid);
+    h('p', { class: 'muted' }, 'Move a USB stick from port to port. Each port turns green once it works and stays green. USB ports are numbered in the order you test them.'),
+    head, grid, count);
   const ref = openModal({ title: 'Ports test', body, onClose: () => { alive = false; clearInterval(timer); } });
   ref.el.append(h('div', { class: 'mf' }, verdictButtons('ports', () => {
     const missing = data.ports.filter((p) => !isOk(p)).map((p) => p.name);
     return `${data.ports.length - missing.length} of ${data.ports.length} work` + (missing.length ? ` · not tested: ${missing.join(', ')}` : '');
-  }, ref, [h('button', { onclick: async () => { manual.clear(); await api('/api/ports/reset', { method: 'POST' }); load(); } }, 'Start again')])));
+  }, ref, [h('button', { onclick: () => { manual.clear(); send('/api/ports/reset'); } }, 'Start again')])));
 };
 
 // ---------------- Wireless ----------------

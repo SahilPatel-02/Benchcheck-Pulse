@@ -53,8 +53,10 @@ def list_devices():
     for path in evdev.list_devices():
         try:
             d = evdev.InputDevice(path)
-            out.append({"path": path, "name": d.name, "kind": classify(d),
-                        "phys": d.phys or "", "bus": d.info.bustype})
+            kind = classify(d)
+            slots = next((i.max + 1 for c, i in d.capabilities().get(ecodes.EV_ABS, []) if c == ecodes.ABS_MT_SLOT), None)
+            out.append({"path": path, "name": d.name, "kind": kind, "phys": d.phys or "", "bus": d.info.bustype,
+                        "fingers": slots if kind == "touchscreen" else None})
             d.close()
         except OSError:
             continue
