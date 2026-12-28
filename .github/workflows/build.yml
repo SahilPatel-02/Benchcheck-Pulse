@@ -118,7 +118,13 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm || true
-      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
+      - name: Install the virtual machine (the package server sometimes hangs, so try up to 3 times)
+        run: |
+          for i in 1 2 3; do
+            sudo timeout -k 10 240 sh -c 'apt-get update && apt-get install -y qemu-system-x86 ovmf' && exit 0
+            sudo dpkg --configure -a
+          done
+          exit 1
       - name: Download the image
         env:
           GH_TOKEN: ${{ github.token }}
