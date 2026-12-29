@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
 # build.sh <kernel source .tar.xz/.bz2> <kernel headers folder> <output folder>
 # Builds the rear camera drivers (see README.md). Only six files of the kernel source are used.
 set -e
