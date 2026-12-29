@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 """Applies Pulse's changes to the kernel files copied by build.sh. Stops if a file is not as expected."""
 import sys
 from pathlib import Path

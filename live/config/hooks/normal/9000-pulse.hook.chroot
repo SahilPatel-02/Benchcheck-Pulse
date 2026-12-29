@@ -41,7 +41,8 @@ PY
 # The lock check cannot read Windows without this module: stop the build if it is missing.
 python3 -c 'import hivex'
 
-# Keep the image small.
-rm -rf /usr/share/doc/* /usr/share/man/* /var/cache/apt/archives/*.deb
+# Keep the image small, but keep every package's license file (see THIRD-PARTY-NOTICES.md).
+find /usr/share/doc -type f ! -name 'copyright*' -delete
+rm -rf /usr/share/man/* /var/cache/apt/archives/*.deb
 find /opt/pulse -name '__pycache__' -prune -exec rm -rf {} +
 python3 -m compileall -q /opt/pulse/backend || true
