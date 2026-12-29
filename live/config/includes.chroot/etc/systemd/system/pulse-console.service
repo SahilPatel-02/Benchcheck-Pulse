@@ -1,0 +1,25 @@
+[Unit]
+Description=Pulse technician console on the second screen (tty2)
+After=systemd-user-sessions.service
+
+[Service]
+# A root shell started directly by systemd: no login and no password step, so there is
+# nothing that can fail. (The image is a live system and whoever holds the unit can
+# already do anything to it.)
+Type=simple
+ExecStart=/usr/local/bin/pulse-console
+Restart=always
+RestartSec=1
+User=root
+Environment=HOME=/root
+Environment=TERM=linux
+TTYPath=/dev/tty2
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYReset=yes
+TTYVHangup=yes
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

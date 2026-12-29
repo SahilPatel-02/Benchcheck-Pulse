@@ -1,0 +1,10 @@
+#!/bin/sh
+cat <<'HELP'
+  check        health check of the test program, sound, drives and network
+  drives       drives the unit has, and what their SMART data says
+  logs         the last messages from the test program
+  fix-screen   restart the dashboard        fix-sound   restart the sound system
+  save-log     save a support log to the pen drive (LOGS folder)
+  help-pulse   show this list again
+  back         return to the dashboard (or press Ctrl+Alt+C)
+HELP

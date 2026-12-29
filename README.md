@@ -16,9 +16,10 @@ What it checks:
 | SSD/HDD SMART health, hours, wear | Touchscreen dead zones, multi-touch, pen pressure |
 | Which input devices are fitted vs. expected | Screen colours, dead pixels, **burn-in** (grey screens), brightness |
 | RAM test (memtester on ~90% of free RAM, all cores) | Cameras, speakers left/right with volume, microphone with live level and playback |
+| **Company locks**: signs of MDM / Intune, Autopilot, Entra or domain join, Absolute (a hint, not proof) | Windows setup result: locked, or clean |
 | CPU stress test: temperature, clock speed, fan, throttling | Every USB port (with speed), Ethernet link, video out |
 | Drive self-test and read-only surface scan (bad / slow sectors) | Wi-Fi, Bluetooth, LTE modem/SIM, GPS |
-| **QR labels** for every part (unit, battery, RAM, drives, detachable keyboard…): `P/N:…-S/N:…`; scan them later to fill the numbers in | Screen: 23 colours and patterns with notes on what to look for, plus a guide to display faults |
+| **QR labels** for every part (unit, battery, RAM, drives, detachable keyboard…): `P/N:…-S/N:…`; scan them later to fill the numbers in | Screen: seven colours, four pictures, and moving colours that clear temporary burn |
 | | Grade: overall / screen / case, defect checklist, notes |
 
 Saving a report is optional. It is saved as an HTML file named
@@ -82,18 +83,18 @@ After that, the stick works on any work computer. No software is needed on them.
 Tips:
 - In the keyboard test the keys are captured. Close it with **Close**, or press **Esc three times** quickly.
 - In the touch test use **Move bar** to reach the cells under the toolbar.
-- The burn-in check is the screen test's 50% and 20% grey steps.
+- Burn marks show best on the screen test's grey steps. "Clear a burn mark" then tells temporary from permanent burn.
 
 ### Troubleshooting
 
 | Problem | Fix |
 |---|---|
 | Unit will not boot the stick | In the BIOS, disable **Secure Boot**, or enable **USB boot / Legacy (CSM)** on older CF-31/CF-53. |
-| Black screen or stuck after boot | Reboot and choose **"fail-safe mode"** in the stick's boot menu. The app also switches to software graphics by itself after two failed starts. |
+| Black screen or stuck after boot | Reboot and choose **"safe graphics mode"** in the stick's boot menu. The app also switches to software graphics by itself after two failed starts. |
 | Wi-Fi "hard blocked" | Turn on the unit's wireless switch, or check the BIOS wireless settings. |
 | LTE modem not found | Wait 30 s after boot and test again. Some modules are disabled in the BIOS. |
 | Report says "temporary memory" | The stick was written in Rufus ISO mode. Re-flash it in DD mode, or plug in a second USB stick and save again. |
-| Need a shell | Tap **Console** at the top of the dashboard, or press **Ctrl+Alt+F2**. On many laptops the F-keys are media keys, so press **Ctrl+Alt+Fn+F2**. Log in as `tech`, password `live` (`sudo` works). To return: **Ctrl+Alt+F1**, or type `sudo chvt 1`. |
+| Something is wrong | **Ctrl+Alt+T** opens Troubleshoot, **Ctrl+Alt+C** opens the console. See [docs/troubleshooting.md](docs/troubleshooting.md). |
 | Storage shows no drive | The BIOS probably has the drive controller in **RAID / Intel RST** mode: set it to **AHCI**. If the BIOS itself warned about the drive (SMART), the drive is failing. |
 
 ---

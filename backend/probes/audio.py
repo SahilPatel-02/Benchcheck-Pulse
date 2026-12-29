@@ -6,7 +6,7 @@ tools work for the laptop's own speakers, headphones in the jack, and any USB he
 
   list_devices()  what outputs and inputs exist, with volume and mute state
   prepare()       unmute and raise volumes (many laptops boot with everything muted)
-  tone job        plays a rising tone on the left, right or both speakers
+  tone job        plays a short, soft tune on the left, right or both speakers
   mic job         records for a few seconds, with a live level, and judges the result
   playback job    plays the last recording back through the speakers
 """
@@ -86,6 +86,9 @@ def mixer_controls(card_listing: str):
     return re.findall(r"Simple mixer control '([^']+)',(\d+)", card_listing)
 
 
+_volume_set = set()      # outputs that already got the starting volume: after that the slider decides
+
+
 def prepare(sink: str = "", source: str = "") -> list:
     """Unmute the sound chip's mixers and set sensible volumes. Returns what was changed."""
     changed = []
@@ -103,7 +106,9 @@ def prepare(sink: str = "", source: str = "") -> list:
                     changed.append(f"card {n}: {name} capture on")
     if shutil.which("pactl"):
         run(["pactl", "set-sink-mute", sink or "@DEFAULT_SINK@", "0"], timeout=5)
-        run(["pactl", "set-sink-volume", sink or "@DEFAULT_SINK@", "85%"], timeout=5)
+        if sink not in _volume_set:
+            _volume_set.add(sink)
+            run(["pactl", "set-sink-volume", sink or "@DEFAULT_SINK@", "70%"], timeout=5)
         run(["pactl", "set-source-mute", source or "@DEFAULT_SOURCE@", "0"], timeout=5)
         run(["pactl", "set-source-volume", source or "@DEFAULT_SOURCE@", "90%"], timeout=5)
         changed.append("sound server: output and input unmuted")
@@ -112,6 +117,7 @@ def prepare(sink: str = "", source: str = "") -> list:
 
 def set_volume(percent: float, sink: str = "") -> bool:
     percent = max(0, min(100, int(percent)))
+    _volume_set.update({"", sink})
     run(["pactl", "set-sink-mute", sink or "@DEFAULT_SINK@", "0"], timeout=5)
     rc, _, _ = run(["pactl", "set-sink-volume", sink or "@DEFAULT_SINK@", f"{percent}%"], timeout=5)
     return rc == 0
@@ -119,19 +125,29 @@ def set_volume(percent: float, sink: str = "") -> bool:
 
 # ---------------- making a tone ----------------
 
-def make_tone(path: str, channel: str = "both", seconds: float = 1.6, f0: float = 330.0, f1: float = 1400.0) -> str:
-    """A rising tone as a stereo WAV. channel: left | right | both."""
+# A short, calm tune: (start in seconds, pitch in Hz). Middle register, so small laptop speakers play it
+# well and it is not sharp to listen to.
+TUNE = [(0.0, 261.6), (0.35, 329.6), (0.7, 392.0), (1.05, 523.3), (1.4, 392.0), (1.4, 261.6)]
+OVERTONES = ((1, 1.0), (2, 0.28), (3, 0.08))      # soft, like a marimba
+RING = 1.3                                        # how long a note rings, in seconds
+
+
+def make_tone(path: str, channel: str = "both", seconds: float = 2.9) -> str:
+    """The test tune as a stereo WAV. channel: left | right | both."""
     n = int(RATE * seconds)
-    left = channel in ("left", "both")
-    right = channel in ("right", "both")
+    mix = [0.0] * n
+    for start, pitch in TUNE:
+        first = int(start * RATE)
+        for i in range(min(int(RING * RATE), n - first)):
+            t = i / RATE
+            env = min(1.0, t / 0.012) * math.exp(-4.0 * t) * min(1.0, (RING - t) / 0.1)
+            mix[first + i] += env * sum(a * math.sin(2 * math.pi * pitch * k * t) for k, a in OVERTONES)
+    fade = int(RATE * 0.05)
+    peak = max(map(abs, mix)) or 1.0
+    left, right = channel in ("left", "both"), channel in ("right", "both")
     data = array.array("h")
-    phase = 0.0
-    for i in range(n):
-        t = i / n
-        f = f0 * (f1 / f0) ** t                      # rising pitch
-        phase += 2 * math.pi * f / RATE
-        env = min(1.0, i / (RATE * 0.05), (n - i) / (RATE * 0.08))   # short fade in and out: no clicks
-        v = int(32767 * 0.5 * env * math.sin(phase))
+    for i, x in enumerate(mix):
+        v = int(32767 * 0.6 * x / peak * min(1.0, (n - i) / fade))
         data.append(v if left else 0)
         data.append(v if right else 0)
     if sys.byteorder == "big":
@@ -171,7 +187,9 @@ def tone(job: jobs.Job, target: str = "both", sink: str = ""):
     channel = target if target in ("left", "right", "both") else "both"
     steps = prepare(sink=sink)
     job.update(message=f"Playing on the {channel} speaker{'s' if channel == 'both' else ''}…")
-    path = make_tone(os.path.join(tempfile.gettempdir(), f"pulse-tone-{channel}.wav"), channel)
+    path = os.path.join(tempfile.gettempdir(), f"pulse-tone-{channel}.wav")
+    if not os.path.exists(path):
+        make_tone(path, channel)
     _play(job, path, sink)
     return {"verdict": "good", "played": channel, "prepared": steps}
 

@@ -108,24 +108,39 @@ jobs:
       fail-fast: false
       matrix:
         firmware: [bios, uefi, uefi-secure]
+        mode: ['']
+        include:                       # the safe graphics entry of both boot menus
+          - {firmware: bios, mode: --safe}
+          - {firmware: uefi-secure, mode: --safe}
     steps:
       - uses: actions/checkout@v4
       - name: Enable KVM (hardware virtualization) so the VM runs at full speed
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm || true
-      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
+      - name: Install the virtual machine (the package server sometimes hangs, so try up to 3 times)
+        run: |
+          for i in 1 2 3; do
+            sudo timeout -k 10 240 sh -c 'apt-get update && apt-get install -y qemu-system-x86 ovmf' && exit 0
+            sudo dpkg --configure -a
+          done
+          exit 1
       - name: Download the image
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download "ci-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir dist
-      - name: Boot the image (${{ matrix.firmware }})
-        run: python3 ci/vm-boot-test.py dist/pulse.iso --firmware ${{ matrix.firmware }} --out vm-out
+        run: |
+          for i in 1 2 3; do
+            gh release download "ci-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir dist --clobber && exit 0
+            sleep 10
+          done
+          exit 1
+      - name: Boot the image (${{ matrix.firmware }} ${{ matrix.mode }})
+        run: python3 ci/vm-boot-test.py dist/pulse.iso --firmware ${{ matrix.firmware }} ${{ matrix.mode }} --out vm-out
       - uses: actions/upload-artifact@v4
         if: always()
         continue-on-error: true      # small logs; a full quota must not fail the build
         with:
-          name: vm-boot-${{ matrix.firmware }}
+          name: vm-boot-${{ matrix.firmware }}${{ matrix.mode }}
           path: |
             vm-out/*/serial.log
             vm-out/*/result.txt

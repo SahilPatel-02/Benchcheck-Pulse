@@ -38,7 +38,7 @@ find "$APP" -name '__pycache__' -prune -exec rm -rf {} +
 
 # Files edited on Windows may have CRLF line endings, which break shell scripts.
 find "$WORK/auto" "$WORK/config" -type f \( -name '*.sh' -o -name '*.chroot' -o -name '*.binary' -o -name '*.conf' -o -name '*.service' \
-  -o -name '*.py' -o -name '*.yaml' -o -name '*.json' -o -name '.bash_profile' -o -name 'pulse-kiosk' -o -name 'pulse-selftest' -o -name 'pulse-audio' \
+  -o -name '*.py' -o -name '*.yaml' -o -name '*.json' -o -name '.bash_profile' -o -name 'pulse-kiosk' -o -name 'pulse-selftest' -o -name 'pulse-audio' -o -name 'pulse-console' -o -name 'pulse-help' -o -name 'pulse-check' -o -name '*.bashrc' \
   -o -path '*/auto/*' \) -exec sed -i 's/\r$//' {} +
 chmod +x auto/* config/hooks/normal/*.hook.chroot config/hooks/normal/*.hook.binary config/includes.chroot/usr/local/bin/pulse-*
 

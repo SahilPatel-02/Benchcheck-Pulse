@@ -11,10 +11,47 @@ TESTS.system = () => {
     ['BIOS', `${d.bios_vendor} ${d.bios_version} (${d.bios_date})`], ['Chassis', d.chassis_name],
     ['CPU', `${s.cpu.model} · ${s.cpu.threads} threads`],
     ['Memory', h('div', {}, `${s.memory.installed_gb || s.memory.total_gb} GB installed (${s.memory.total_gb} GB usable)`, ...s.memory.modules.map((m) => h('div', { class: 'small muted' }, `${m.slot}: ${m.size} ${m.type} ${m.speed} ${m.manufacturer} ${m.part}`)))],
-    ['Graphics', s.gpu.join(', ')], ['Displays', s.displays.map((x) => `${x.connector} ${x.resolution}`).join(', ')],
+    ['Graphics', s.gpu.join(', ')], ['Displays', s.displays.map((x) => `${/^(eDP|LVDS|DSI)/.test(x.connector) ? 'Built-in screen' : x.connector.replace(/(-[A-Z])?-\d+$/, '')} ${x.resolution}`).join(', ')],
   ]);
   const ref = openModal({ title: 'System', body: h('div', {}, info) });
   return ref;
+};
+
+// ---------------- Company locks: MDM, Autopilot, BitLocker, Absolute ----------------
+const LOCK_TEXT = {
+  locked: ['bad', 'Locked', 'A company still owns this unit in its system.'],
+  possible: ['warnc', 'Possible lock', 'There is a trace that is also found on units that are free.'],
+  managed: ['warnc', 'Windows belongs to a school or company', 'This is in Windows, not in the unit itself.'],
+  account: ['good', 'Not locked', 'Someone added a school or work account to Windows. That does not lock the unit.'],
+  none: ['good', 'No signs of a lock found', ''],
+  unknown: ['warnc', 'Could not check for a lock', ''],
+};
+const lockTags = (l) => h('div', { class: 'ltags' }, (l.tags || []).map((t) => h('span', { class: 'ltag ' + t.state }, t.label)));
+TESTS.locks = () => {
+  const body = h('div');
+  const draw = () => {
+    const l = S.locks;
+    if (!l) { body.replaceChildren(h('p', { class: 'muted' }, 'Reading the drive…')); return; }
+    const [cls, title, sub] = LOCK_TEXT[l.verdict] || LOCK_TEXT.unknown;
+    const bios = l.bios || {}, serial = S.summary.system.dmi.product_serial;
+    const facts = [...l.findings.map((f) => [f.title, h('div', {}, f.detail || 'Found', f.meaning ? h('div', { class: 'muted small' }, f.meaning) : null)]), l.windows.length && ['Windows on the drive', l.windows.join(', ')],
+      bios.absolute && ['Absolute (Computrace) setting in the BIOS', bios.absolute.replace(/([a-z])([A-Z])/g, '$1 $2')]].filter(Boolean);
+    body.replaceChildren(...[
+      h('div', { class: 'lockhead ' + cls }, h('b', {}, title), sub ? h('p', {}, sub) : null, lockTags(l)),
+      l.next ? h('div', { class: 'section' }, h('h4', {}, 'Next step'), h('p', {}, h('b', {}, l.next.title)),
+        h('ol', { class: 'steps' }, l.next.steps.map((t) => h('li', {}, t))), serial ? h('p', { class: 'muted' }, `Serial number of this unit: ${serial}`) : null) : null,
+      facts.length ? h('div', { class: 'section' }, h('h4', {}, 'What was found'), kv(facts)) : null,
+      ...[...l.problems, ...l.notes].map((t) => h('p', { class: 'muted small' }, t)),
+    ].filter(Boolean));
+  };
+  draw();
+  const ref = openModal({ title: 'Locks & MDM', body });
+  const again = h('button', { onclick: async () => { again.disabled = true; S.locks = null; draw(); await loadLocks(true); draw(); again.disabled = false; } }, 'Check again');
+  const set = (status, summary) => { setResult('locks', status, summary); ref.close(); };
+  ref.el.append(h('div', { class: 'mf' }, again, h('div', { class: 'grow' }), h('span', { class: 'muted small' }, 'After Windows setup:'),
+    h('button', { class: 'fail', onclick: () => set('fail', 'Locked to a company' + (S.locks?.findings.length ? ': ' + S.locks.findings.map((f) => f.detail || f.title).join(', ') : '')) }, 'It is locked'),
+    h('button', { class: 'pass', onclick: () => set('pass', 'Windows setup with internet was clean') }, 'Setup was clean')));
+  if (!S.locks) { const t = setInterval(() => { if (S.locks || !ref.el.isConnected) { clearInterval(t); draw(); } }, 500); }
 };
 
 // ---------------- Parts and QR labels ----------------
@@ -62,25 +99,52 @@ TESTS.parts = async () => {
   ref.el.append(h('div', { class: 'mf' }, name, addBtn, h('div', { class: 'grow' }), h('button', { onclick: () => scanPartDialog(draw) }, 'Scan any label'), save));
 };
 
+const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`);
+JOB_DONE.charge_test = () => {};
+const chargeText = () => { const r = S.jobs.charge?.result; return r?.avg_w ? `charges at ${Math.round(r.avg_w)} W${r.max_w ? ` (${r.max_w} W charger)` : ''}` : ''; };
+
+// The power going into the battery during the test, one bar a second.
+function powerChart(series, top) {
+  const max = Math.max(10, top || 0, ...series);
+  return h('div', { class: 'powerchart', role: 'img', 'aria-label': `Power into the battery, now ${series[series.length - 1] || 0} watts` },
+    series.map((w) => h('i', { style: `height:${Math.max(2, Math.max(0, w) / max * 100)}%` })));
+}
+
 TESTS.battery = () => {
-  const body = h('div');
+  const now = h('div'), test = h('div'), packs = h('div');
+  const stat = (k, v, cls = '') => h('div', { class: 'bstat' }, h('div', { class: 'k' }, k), h('div', { class: `v ${cls}` }, v));
   const draw = () => {
-    const b = S.summary.battery;
-    body.replaceChildren(
-      h('p', { class: 'muted' }, 'Health = full-charge capacity ÷ design capacity. 80% or more is good, 60–80% is worn, under 60% should be replaced. To check charging, unplug and replug AC and watch the status change.'),
-      h('p', {}, 'AC adapter: ', h('b', { class: b.ac_online ? 'good' : 'warnc' }, b.ac_online === null ? 'unknown' : b.ac_online ? 'connected' : 'not connected')),
-      ...(b.packs.length ? b.packs.map((p) => h('div', { class: 'section' }, h('h4', {}, p.name), kv([
-        ['Health', h('b', { class: { good: 'good', warn: 'warnc', bad: 'bad' }[p.verdict] || '' }, `${p.health_pct ?? '?'}%`)],
-        ['Capacity (full / design)', `${p.full ?? '?'} / ${p.design ?? '?'} ${p.unit}`],
-        ['Charge', `${p.charge_pct ?? '?'}% (${p.now ?? '?'} ${p.unit})`], ['Status', p.status],
-        ['Cycle count', p.cycles ?? 'not reported'], ['Voltage', p.voltage_v ? `${p.voltage_v} V` : '—'],
-        ['Pack', `${p.manufacturer} ${p.model} ${p.technology}`], ['Serial', p.serial],
-      ]))) : [h('p', { class: 'bad' }, 'No battery detected.')]));
+    const b = S.summary.battery, many = b.packs.length > 1;
+    if (!b.packs.length) { now.replaceChildren(h('p', { class: 'bad' }, 'No battery found.')); return; }
+    now.replaceChildren(...b.packs.map((p, i) => h('div', { class: `bnow ${p.state || ''}` }, many ? h('h4', {}, batteryName(i, 2)) : null,
+      h('div', { class: 'bstats' }, stat('Health', `${p.health_pct ?? '?'}%`, { good: 'good', warn: 'warnc', bad: 'bad' }[p.verdict]), stat('Charge', `${p.charge_pct ?? '?'}%`),
+        stat({ Charging: 'Going in', Discharging: 'Coming out' }[p.status] || 'Power', p.watts ? `${p.watts} W` : '0 W'), stat('Cycles', p.cycles ?? 'Not reported')),
+      h('div', { class: 'bmeter' }, h('i', { style: `width:${p.charge_pct || 0}%` })),
+      h('p', { class: 'bstate' }, `${p.state_text || p.status}.`, p.minutes ? ` About ${duration(p.minutes)} until ${p.status === 'Charging' ? 'full' : 'empty'}.` : ''))),
+      h('p', {}, h('b', {}, 'Charger: '), b.charger?.text || (b.ac_online ? 'Connected' : 'Not connected')));
+
+    const j = S.jobs.charge, r = j?.result;
+    const start = h('button', { class: 'primary', disabled: !b.ac_online, onclick: async () => { try { await startJob('charge', 'charge_test'); } catch (_) {} draw(); } }, j ? 'Test again' : 'Start charging test');
+    test.replaceChildren(...(j?.status === 'running'
+      ? [progressBar(j), h('p', {}, h('b', {}, j.message)), powerChart(j.series || [], b.charger?.max_w), h('button', { class: 'fail', onclick: () => stopJob('charge') }, 'Stop')]
+      : [r && !r.error && r.series?.length ? powerChart(r.series.slice(-120), r.max_w) : null,
+        r ? h('p', { class: r.error ? 'warnc' : vClass(r.verdict) }, h('b', {}, r.error || r.text)) : null,
+        r?.lifted ? h('p', { class: 'small muted' }, 'The battery saver was switched off for the test and is on again.') : null,
+        h('p', { class: 'muted' }, b.ac_online ? 'Measures for one minute how much power goes into the battery. To compare chargers, test with one, swap, then test again.' : 'Plug a charger in to start.'), start].filter(Boolean)));
+
+    packs.replaceChildren(...b.packs.map((p, i) => h('div', {}, many ? h('h4', {}, batteryName(i, 2)) : null, kv([
+      ['Capacity now / when new', `${p.full ?? '?'} / ${p.design ?? '?'} ${p.unit}`], ['Charge', `${p.now ?? '?'} ${p.unit}`],
+      ['Voltage', p.voltage_v ? `${p.voltage_v} V now${p.design_voltage_v ? `, ${p.design_voltage_v} V rated` : ''}` : 'Not reported'],
+      ['Battery pack', [p.manufacturer, p.model].filter(Boolean).join(' ') || 'Not reported'], p.technology && ['Type', p.technology],
+      p.serial && ['Serial number', p.serial], p.made_on && ['Made on', p.made_on],
+    ]), p.note ? h('p', { class: 'warnc small' }, p.note) : null)));
   };
   draw();
-  const t = setInterval(async () => { S.summary.battery = await api('/api/battery'); draw(); }, 3000);
-  const ref = openModal({ title: 'Battery', body, onClose: () => clearInterval(t) });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('battery', () => S.summary.battery.packs.map((p) => `${p.name} ${p.health_pct ?? '?'}%`).join(', '), ref)));
+  const t = setInterval(async () => { try { S.summary.battery = await api('/api/battery'); } catch (_) { return; } if (!pressing) draw(); }, 1500);
+  const ref = openModal({ title: 'Battery', body: h('div', {}, now, h('div', { class: 'card' }, h('h4', {}, 'Charging speed'), test),
+    h('div', { class: 'section' }, h('h4', {}, 'Details'), packs),
+    h('p', { class: 'small muted' }, 'Health is what the battery holds now compared with when it was new. 80% or more is good, below 60% replace it.')), onClose: () => clearInterval(t) });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('battery', () => joinFacts(S.summary.battery.packs.map((p, i, a) => `${a.length > 1 ? batteryName(i, a.length) + ' ' : ''}${p.cycles != null ? p.cycles + ' cycles' : 'Tested'}`).join(', '), chargeText()), ref)));
 };
 
 // Live-updating modal: draw() is called now and every second until the modal closes.
@@ -120,7 +184,7 @@ function storageSummary() {
     const vs = [d.verdict];
     const k = DISK_KEYS(d.device);
     const st = S.jobs[k.selftest]?.result, sc = S.jobs[k.scan]?.result;
-    let line = `${d.device} SMART ${d.verdict}`;
+    let line = `${driveName(d, (S.storage?.drives || []).indexOf(d))}: ${({ good: 'healthy', warn: 'check', bad: 'FAILING', unknown: 'health unknown' })[d.verdict] || d.verdict}`;
     if (st && !st.error && st.verdict !== 'unknown') { vs.push(st.verdict); line += `, self-test ${st.verdict}`; }
     if (sc && sc.complete) { vs.push(sc.verdict); line += `, ${sc.mode} scan ${sc.bad_count} bad / ${sc.slow_count} slow`; }
     for (const v of vs) if (order[v] > order[worst]) worst = v;
@@ -146,11 +210,11 @@ TESTS.storage = () => {
     ...ds.map((d) => {
       const k = DISK_KEYS(d.device);
       const busy = [k.selftest, k.scan].some((x) => S.jobs[x]?.status === 'running');
-      return h('div', { class: 'section' }, h('h4', {}, `/dev/${d.device}`), kv([
+      return h('div', { class: 'section' }, h('h4', {}, driveName(d, ds.indexOf(d))), kv([
         ['Verdict', h('b', { class: vClass(d.verdict) }, ({ good: 'HEALTHY', warn: 'CHECK', bad: 'FAILING', unknown: 'UNKNOWN' })[d.verdict])],
         d.reasons?.length && ['Why', h('ul', { class: 'guide' }, d.reasons.map((r) => h('li', {}, r)))],
-        d.kernel_errors?.length && ['Kernel log', h('pre', { class: 'out' }, d.kernel_errors.join('\n'))],
-        ['Model', d.model], ['Serial', d.serial], ['Size', d.size], ['Interface', d.transport], ['Firmware', d.firmware],
+        d.kernel_errors?.length && ['Read errors', `The system reported ${d.kernel_errors.length} error(s) while reading this drive. Details are in Troubleshoot (Ctrl+Alt+T).`],
+        ['Model', d.model], ['Serial', d.serial], ['Size', d.size], ['Type', driveType(d)], ['Firmware', d.firmware],
         ['SMART overall', d.smart_passed === true ? 'PASSED' : d.smart_passed === false ? 'FAILED' : 'n/a'],
         ['Power-on hours', d.power_on_hours], ['Power cycles', d.power_cycles], ['Temperature', d.temperature_c != null ? `${d.temperature_c} °C` : null],
         d.reallocated != null && ['Reallocated sectors', d.reallocated], d.pending != null && ['Pending sectors', d.pending],
@@ -258,51 +322,57 @@ function parseLayout(layout) {
   return { w: wmax, h: layout.rows.length * 1.1, keys };
 }
 
+// Readable names for keys that are not drawn on the board (Fn combinations, side buttons).
+const KEY_NAMES = {
+  VOLUMEUP: 'Volume up', VOLUMEDOWN: 'Volume down', MUTE: 'Mute', MICMUTE: 'Microphone mute', BRIGHTNESSUP: 'Brightness up',
+  BRIGHTNESSDOWN: 'Brightness down', KBDILLUMUP: 'Keyboard light up', KBDILLUMDOWN: 'Keyboard light down', KBDILLUMTOGGLE: 'Keyboard light',
+  SWITCHVIDEOMODE: 'Display switch', WLAN: 'Wi-Fi', RFKILL: 'Airplane mode', POWER: 'Power button', SLEEP: 'Sleep', FN: 'Fn',
+  TOUCHPAD_TOGGLE: 'Touchpad on/off', CALC: 'Calculator', PLAYPAUSE: 'Play / pause', PREVIOUSSONG: 'Previous track', NEXTSONG: 'Next track',
+  PROG1: 'Maker key 1', PROG2: 'Maker key 2', '102ND': 'Extra < > key',
+};
+const keyName = (code) => {
+  const k = code.replace(/^(KEY|BTN)_/, '');
+  if (KEY_NAMES[k]) return KEY_NAMES[k];
+  if (/^(CODE_|\d+$)/.test(k)) return 'Special key';
+  return k.charAt(0) + k.slice(1).toLowerCase().replace(/_/g, ' ');
+};
+
 TESTS.keyboard = async () => {
   let layout;
   try { layout = await (await fetch(`layouts/${S.profile.keyboard_layout || 'full-us'}.json`)).json(); }
   catch (_) { layout = await (await fetch('layouts/laptop-us.json')).json(); }
   const lay = parseLayout(layout);
-  const keyEls = {}, keyGroup = {}, tested = new Set(), others = new Map();
-  const need = { numpad: false, media: false, intl: false };      // groups that count as required
-  const isRequired = (code) => !keyGroup[code] || need[keyGroup[code]];
-  const requiredCodes = () => Object.keys(keyEls).filter(isRequired);
-  const progress = h('span', { class: 'muted' });
+  const keyEls = {}, tested = new Set(), others = new Set();
+  const progress = h('b', { class: 'kbcount' });
+  const bar = h('i');
   const othersEl = h('div', { class: 'others' });
-  const scanEl = h('div', { class: 'small muted' });
-  const devEl = h('div', { class: 'small muted' });
+  const note = h('div', { class: 'statusline muted' });
   // One key unit is as wide as the screen allows (limited by height too), so the keyboard fills the window.
   const kb = h('div', { class: 'kb' });
   const place = () => {
-    const availW = Math.max(300, (kb.parentElement ? kb.parentElement.clientWidth : innerWidth) - 8), availH = Math.max(200, innerHeight * 0.58);
+    const availW = Math.max(300, (kb.parentElement ? kb.parentElement.clientWidth : innerWidth) - 8), availH = Math.max(200, innerHeight * 0.62);
     const u = Math.floor(Math.min(availW / lay.w, availH / lay.h));
     kb.style.width = `${Math.round(lay.w * u)}px`; kb.style.height = `${Math.round(lay.h * u)}px`;
     kb.style.setProperty('--u', u + 'px');
   };
   for (const k of lay.keys) {
-    const el = h('div', { class: 'key' + (k.group ? ' g-' + k.group : '') + (k.label.length > 3 ? ' long' : ''),
+    const el = h('div', { class: 'key' + (k.label.length > 3 ? ' long' : ''),
       style: `left:calc(var(--u) * ${k.x});top:calc(var(--u) * ${k.y});width:calc(var(--u) * ${k.w} - 5px);height:calc(var(--u) * ${k.h} - 5px)` }, k.label);
-    keyEls[k.code] = el; keyGroup[k.code] = k.group;
+    keyEls[k.code] = el;
     kb.append(el);
   }
   addEventListener('resize', place);
-  const toggles = h('div', { class: 'chips' });
-  const drawToggles = () => toggles.replaceChildren(...[['numpad', 'Number pad'], ['media', 'Media / Fn keys'], ['intl', 'Extra "< >" key']].filter(([g]) => lay.keys.some((k) => k.group === g)).map(([g, label]) =>
-    h('button', { class: need[g] ? 'on' : '', onclick: () => { need[g] = !need[g]; drawToggles(); upd(); } }, `${need[g] ? '✓ Must work: ' : 'Optional: '}${label}`)));
-  drawToggles();
+  const total = lay.keys.length;
   const upd = () => {
-    const req = requiredCodes();
-    const done = req.filter((c) => tested.has(c)).length, bonus = [...tested].filter((c) => keyEls[c] && !isRequired(c)).length;
-    progress.textContent = `${done} / ${req.length} keys` + (bonus ? ` (+${bonus} optional)` : '');
-    Object.entries(keyEls).forEach(([c, el]) => el.classList.toggle('opt', !isRequired(c)));
+    const done = [...tested].filter((c) => keyEls[c]).length;
+    progress.textContent = `${done} of ${total} keys work`;
+    bar.style.width = `${done / total * 100}%`;
   };
   upd();
   let escTimes = [];
   const ws = new WebSocket(`ws://${location.host}/ws/keyboard`);
   ws.onmessage = (m) => {
     const ev = JSON.parse(m.data);
-    if (ev.t === 'devices') { devEl.textContent = 'Listening to: ' + ev.devices.join(', '); return; }
-    if (ev.t === 'scan') { scanEl.textContent = `Last scancode ${ev.scan} (${ev.dev})`; return; }
     if (ev.t !== 'key') return;
     if (ev.key === 'KEY_ESC' && ev.v === 1) {              // Esc 3x quickly closes (no touch/mouse needed)
       const now = Date.now(); escTimes = escTimes.filter((t) => now - t < 1500).concat(now);
@@ -312,23 +382,22 @@ TESTS.keyboard = async () => {
     if (el) {
       if (ev.v === 1) { el.classList.add('down'); tested.add(ev.key); }
       else if (ev.v === 0) { el.classList.remove('down'); el.classList.add('ok'); }
-    } else if (ev.v === 1) {
-      others.set(ev.key, (others.get(ev.key) || 0) + 1);
-      othersEl.replaceChildren(h('b', {}, 'Other keys / buttons: '), ...[...others.keys()].map((k) => h('span', {}, k.replace(/^KEY_|^BTN_/, ''))));
+    } else if (ev.v === 1 && !ev.key.startsWith('BTN_')) {
+      others.add(keyName(ev.key));
+      othersEl.replaceChildren(h('b', {}, 'Extra keys that also work: '), ...[...others].map((k) => h('span', {}, k)));
     }
     upd();
   };
-  ws.onerror = () => { devEl.textContent = 'Could not connect to the key reader.'; };
+  ws.onerror = () => { note.className = 'statusline bad'; note.textContent = 'The keyboard cannot be read. Open Troubleshoot (Ctrl+Alt+T).'; };
   const body = h('div', {},
-    h('p', { class: 'muted' }, 'Press every key. Keys turn blue while held and green once released. A key that stays blue is stuck. Fn combinations (brightness, volume, etc.) appear under “Other keys”. Press Esc three times quickly to close. Keys are captured, so shortcuts cannot close the app.'),
-    toggles, kb, othersEl, scanEl, devEl);
+    h('p', { class: 'muted' }, 'Press every key. Blue = held down, green = works. A key that stays blue is stuck. Press Esc three times quickly to close.'),
+    h('div', { class: 'kbprog' }, progress, h('div', { class: 'meter2' }, bar)), kb, othersEl, note);
   const ref = openModal({ title: 'Keyboard test', body, full: true, onClose: () => { ws.close(); removeEventListener('resize', place); } });
   requestAnimationFrame(place);
   ref.el.append(h('div', { class: 'mf' }, verdictButtons('keyboard', () => {
-    const req = requiredCodes();
-    const missing = req.filter((k) => !tested.has(k)).map((k) => k.replace('KEY_', ''));
-    return `${req.length - missing.length}/${req.length} keys` + (missing.length && missing.length < 15 ? ` · untested: ${missing.join(' ')}` : '');
-  }, ref, [progress, h('button', { onclick: () => { tested.clear(); others.clear(); othersEl.replaceChildren(); Object.values(keyEls).forEach((e) => e.classList.remove('ok', 'down')); upd(); } }, 'Reset')])));
+    const missing = lay.keys.filter((k) => !tested.has(k.code)).map((k) => k.label);
+    return `${total - missing.length} of ${total} keys work` + (missing.length && missing.length < 15 ? ` · not pressed: ${missing.join(' ')}` : '');
+  }, ref, [h('button', { onclick: () => { tested.clear(); others.clear(); othersEl.replaceChildren(); Object.values(keyEls).forEach((e) => e.classList.remove('ok', 'down')); upd(); } }, 'Start again')])));
 };
 
 // ---------------- Keyboard backlight ----------------
@@ -349,113 +418,12 @@ TESTS.kbdlight = () => {
   ref.el.append(h('div', { class: 'mf' }, verdictButtons('kbdlight', null, ref)));
 };
 
-// ---------------- Trackpad ----------------
-TESTS.trackpad = () => {
-  const canvas = h('canvas');
-  const pad = h('div', { class: 'pad' }, canvas);
-  const items = { move: 'Move', left: 'Left click', right: 'Right click', middle: 'Middle click', vscroll: 'Scroll up/down', hscroll: 'Scroll left/right' };
-  const done = new Set();
-  const checks = h('div', { class: 'checks' });
-  const drawChecks = () => checks.replaceChildren(...Object.entries(items).map(([k, v]) => h('span', { class: done.has(k) ? 'done' : '' }, v)));
-  drawChecks();
-  let ctx, last = null, dist = 0;
-  const mark = (k) => { if (!done.has(k)) { done.add(k); drawChecks(); } };
-  requestAnimationFrame(() => {
-    canvas.width = pad.clientWidth; canvas.height = pad.clientHeight;
-    ctx = canvas.getContext('2d'); ctx.strokeStyle = '#3d7fe0'; ctx.lineWidth = 3; ctx.lineCap = 'round';
-  });
-  pad.addEventListener('pointermove', (e) => {
-    const r = pad.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-    if (last && ctx) { ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(x, y); ctx.stroke(); dist += Math.hypot(x - last.x, y - last.y); }
-    last = { x, y };
-    if (dist > 600) mark('move');
-  });
-  pad.addEventListener('pointerleave', () => { last = null; });
-  pad.addEventListener('mousedown', (e) => { mark(['left', 'middle', 'right'][e.button] || 'left'); e.preventDefault(); });
-  pad.addEventListener('auxclick', (e) => e.preventDefault());
-  pad.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > 0) mark('vscroll'); if (Math.abs(e.deltaX) > 0) mark('hscroll'); e.preventDefault(); }, { passive: false });
-  const body = h('div', {}, h('p', { class: 'muted' }, 'Inside the box: draw with the trackpad, press the left and right buttons (and tap-to-click), and scroll with two fingers both ways. Look for dead spots or a jumpy cursor. A pointing stick, if fitted, shows up the same way.'), pad, checks);
-  const ref = openModal({ title: 'Trackpad test', body });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('trackpad', () => `${done.size}/${Object.keys(items).length} checks`, ref)));
-};
-
-// ---------------- Touch / pen ----------------
-TESTS.touch = () => {
-  const canvas = h('canvas', { class: 'full' });
-  const W = innerWidth, H = innerHeight, COLS = 16, ROWS = Math.max(6, Math.round(COLS * H / W));
-  const cw = W / COLS, ch = H / ROWS;
-  const hit = new Set(), active = new Map();
-  let maxTouch = 0, lastPressure = 0, penSeen = false, penButtons = '';
-  canvas.width = W; canvas.height = H;
-  const ctx = canvas.getContext('2d');
-  const grid = () => {
-    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = '#333';
-    for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) {
-      if (hit.has(`${c},${r}`)) { ctx.fillStyle = '#1f6b3d'; ctx.fillRect(c * cw, r * ch, cw, ch); }
-      ctx.strokeRect(c * cw, r * ch, cw, ch);
-    }
-  };
-  grid();
-  const stats = h('span');
-  const updStats = () => {
-    stats.textContent = `Cells ${hit.size}/${COLS * ROWS} · Max fingers ${maxTouch}` + (penSeen ? ` · Pen pressure ${lastPressure.toFixed(2)}${penButtons}` : '');
-  };
-  const onPoint = (e) => {
-    const c = Math.floor(e.clientX / cw), r = Math.floor(e.clientY / ch), key = `${c},${r}`;
-    if (!hit.has(key)) { hit.add(key); ctx.fillStyle = '#1f6b3d'; ctx.fillRect(c * cw, r * ch, cw, ch); ctx.strokeStyle = '#333'; ctx.strokeRect(c * cw, r * ch, cw, ch); }
-    if (e.pointerType === 'pen') {
-      penSeen = true; lastPressure = e.pressure;
-      penButtons = (e.buttons & 2 ? ' · barrel button' : '') + (e.buttons & 32 ? ' · eraser' : '');
-      const prev = active.get(e.pointerId);
-      ctx.strokeStyle = '#7fb2ff'; ctx.lineWidth = 1 + e.pressure * 10; ctx.lineCap = 'round';
-      if (prev) { ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(e.clientX, e.clientY); ctx.stroke(); }
-    }
-    active.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
-    maxTouch = Math.max(maxTouch, [...active.values()].filter((a) => a.type === 'touch').length);
-    updStats();
-  };
-  canvas.addEventListener('pointerdown', onPoint);
-  canvas.addEventListener('pointermove', (e) => { if (e.pressure > 0 || e.buttons) onPoint(e); });
-  const up = (e) => active.delete(e.pointerId);
-  canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
-  const bar = h('div', { class: 'toolbar bottom' });
-  const finish = (status) => {
-    setResult('touch', status, `${hit.size}/${COLS * ROWS} cells · ${maxTouch} fingers` + (penSeen ? ` · pen OK (pressure ${lastPressure.toFixed(2)})` : ''));
-    canvas.remove(); bar.remove();
-  };
-  bar.append(stats,
-    h('button', { onclick: () => { const top = bar.classList.contains('top'); bar.classList.toggle('top', !top); bar.classList.toggle('bottom', top); } }, 'Move bar'),
-    h('button', { onclick: () => { hit.clear(); maxTouch = 0; grid(); updStats(); } }, 'Clear'),
-    h('button', { onclick: () => finish('na') }, 'Not fitted'),
-    h('button', { class: 'fail', onclick: () => finish('fail') }, 'Fail'),
-    h('button', { class: 'pass', onclick: () => finish('pass') }, 'Pass'));
-  updStats();
-  document.body.append(canvas, bar);
-  // "Move bar" swaps the toolbar between top and bottom so the cells under it can be reached.
-};
-
 // ---------------- Screen ----------------
-const SCREEN_DEFECTS = ['Dead pixels', 'Stuck / bright pixels', 'Burn-in', 'Image retention', 'Lines', 'Flicker', 'Backlight bleed', 'Clouding / mura',
-  'Pressure marks / white spots', 'Discoloration / yellowing', 'Delamination / bubbles', 'Scratches', 'Cracked glass'];
+const SCREEN_DEFECTS = ['Blemishes', 'Dead pixels', 'Yellow lines / tint', 'Temporary burn', 'Permanent burn', 'Lines', 'Pressure marks',
+  'Light leaking at edges', 'Flicker', 'Scratches', 'Cracked glass'];
 
 TESTS.screen = () => {
   const leds = S.summary.leds.screen;
-  const body = h('div');
-  const run = () => runScreenSteps(SCREEN_STEPS);
-  const runRetention = () => runScreenSteps(RETENTION_STEPS);
-  body.append(
-    h('div', { class: 'section' }, h('h4', {}, 'Colour / burn-in test'),
-      h('p', { class: 'muted' }, `${SCREEN_STEPS.length} full-screen colours and patterns, each with a note on what to look for. Tap, click or press any key for the next one; Left arrow or Back goes back, T hides the tips, Esc exits. Burn-in and image retention show best on the grey screens. Read the guide first if you are new to this.`),
-      h('div', { class: 'row-btns' },
-        h('button', { class: 'primary', onclick: run }, `Start screen test (${SCREEN_STEPS.length} screens)`),
-        h('button', { onclick: runRetention }, 'Image retention check (1 min)'),
-        h('button', { onclick: screenGuide }, 'Screen guide'))),
-    leds.length ? h('div', { class: 'section' }, h('h4', {}, 'Brightness'), ...leds.map((l) => {
-      const slider = h('input', { type: 'range', min: 5, max: 100, value: Math.round(l.value / l.max * 100) });
-      slider.addEventListener('input', () => api('/api/backlight', { method: 'POST', body: { name: l.name, percent: +slider.value } }));
-      return h('div', {}, h('div', { class: 'small muted' }, l.name), slider);
-    })) : h('p', { class: 'muted' }, 'No software brightness control found: test with the Fn brightness keys.'));
   const defects = new Set(S.grade.defects.filter((d) => SCREEN_DEFECTS.includes(d)));
   const chips = h('div', { class: 'chips' });
   const drawChips = () => chips.replaceChildren(...SCREEN_DEFECTS.map((d) => h('button', { class: defects.has(d) ? 'on' : '', onclick: () => { defects.has(d) ? defects.delete(d) : defects.add(d); drawChips(); } }, d)));
@@ -463,18 +431,62 @@ TESTS.screen = () => {
   const gradeChips = h('div', { class: 'chips' });
   const drawGrade = () => gradeChips.replaceChildren(...GRADES.map((g) => h('button', { class: S.grade.screen === g ? 'on' : '', onclick: () => { S.grade.screen = S.grade.screen === g ? '' : g; drawGrade(); } }, g)));
   drawGrade();
-  body.append(h('div', { class: 'section' }, h('h4', {}, 'Defects seen'), chips), h('div', { class: 'section' }, h('h4', {}, 'Screen grade'), gradeChips));
+
+  const swatches = (steps) => h('div', { class: 'swatches' }, ...steps.map((s, i) => h('button', { class: 'swatch', onclick: () => runScreenSteps(steps, i) },
+    h('i', { style: `background:${stepBackground(s)}` }), h('span', {}, s.name))));
+  const card = (title, text, ...rest) => h('div', { class: 'scrcard' }, h('h4', {}, title), h('p', { class: 'muted' }, text), ...rest);
+
+  const result = h('p', { class: 'small muted' });
+  const startBurn = () => runBurnTool((kind) => {
+    if (kind === null) return;                       // closed without an answer
+    defects.delete('Temporary burn'); defects.delete('Permanent burn');
+    if (kind) defects.add(kind);
+    drawChips();
+    result.textContent = { 'Temporary burn': 'Noted: temporary burn. It got lighter.', 'Permanent burn': 'Noted: permanent burn. It did not change.' }[kind] || 'Noted: no burn.';
+  });
+
+  const panel = (S.summary.system.displays || [])[0];
+  const body = h('div', {},
+    panel ? h('p', { class: 'muted' }, joinFacts(panel.inches && `${panel.inches.toFixed(1)} inch`, panel.resolution.replace('x', ' × '), panel.hz && `up to ${panel.hz} Hz`,
+      joinFacts([panel.maker, panel.model].filter(Boolean).join(' ')), panel.bits && `${panel.bits}-bit colour`, panel.made && `made in ${panel.made}`)) : null,
+    h('div', { class: 'scrgrid' },
+      card('1. Colours', 'Look for blemishes, dead pixels, yellow lines and burn marks.', swatches(SCREEN_COLOURS),
+        h('button', { class: 'primary', onclick: () => runScreenSteps(SCREEN_COLOURS) }, 'Start colours')),
+      card('2. Pictures', 'Burn marks and tints often show better on a real scene.', swatches(SCREEN_PICTURES),
+        h('button', { class: 'primary', onclick: () => runScreenSteps(SCREEN_PICTURES) }, 'Start pictures')),
+      card('3. Clear burn', 'Seen a mark? Moving colours clear a temporary one in a few minutes. A permanent one stays.',
+        h('div', { class: 'burnpreview' }, h('div', { class: 'burnmove strips' })),
+        h('button', { class: 'primary', onclick: startBurn }, 'Start moving colours'), result)),
+    leds.length ? h('div', { class: 'section' }, h('h4', {}, 'Brightness (test at full)'), ...leds.map((l) => {
+      const slider = h('input', { type: 'range', min: 5, max: 100, value: Math.round(l.value / l.max * 100) });
+      slider.addEventListener('input', () => api('/api/backlight', { method: 'POST', body: { name: l.name, percent: +slider.value } }));
+      return slider;
+    })) : h('p', { class: 'muted' }, 'Set the brightness to full with the keyboard first.'),
+    h('div', { class: 'section' }, h('h4', {}, 'What did you see?'), chips),
+    h('div', { class: 'section' }, h('h4', {}, 'Screen grade'), gradeChips));
   const save = () => { S.grade.defects = [...new Set([...S.grade.defects.filter((d) => !SCREEN_DEFECTS.includes(d)), ...defects])]; };
   const ref = openModal({ title: 'Screen test', body, onClose: save });
   ref.el.append(h('div', { class: 'mf' }, verdictButtons('screen', () => { save(); return [S.grade.screen && `Screen grade ${S.grade.screen}`, [...defects].join(', ') || 'no defects'].filter(Boolean).join(' · '); }, ref)));
 };
 
 // ---------------- Camera ----------------
+// The rear camera delivers NV12: a brightness plane, then a half-size colour plane.
+function drawNv12(canvas, raw, w, hgt) {
+  canvas.width = w; canvas.height = hgt;
+  const ctx = canvas.getContext('2d'), img = ctx.createImageData(w, hgt), out = img.data;
+  for (let y = 0, o = 0; y < hgt; y++) for (let x = 0; x < w; x++, o += 4) {
+    const c = w * hgt + (y >> 1) * w + (x & ~1), Y = raw[y * w + x], u = raw[c] - 128, v = raw[c + 1] - 128;
+    out[o] = Y + 1.402 * v; out[o + 1] = Y - 0.344 * u - 0.714 * v; out[o + 2] = Y + 1.772 * u; out[o + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
 TESTS.camera = async () => {
   const video = h('video', { autoplay: true, playsinline: true, muted: true });
   const list = h('div', { class: 'chips' });
   const info = h('p', { class: 'muted' }, 'Looking for cameras…');
-  let stream = null, cams = [];
+  const extra = h('div');
+  let stream = null, cams = [], rear = '';
   const stop = () => { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; };
   const start = async (id) => {
     stop();
@@ -482,18 +494,59 @@ TESTS.camera = async () => {
       stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: id }, width: { ideal: 1920 } } });
       video.srcObject = stream;
       const s = stream.getVideoTracks()[0].getSettings();
-      info.textContent = `Showing ${cams.find((c) => c.deviceId === id)?.label || id} at ${s.width}×${s.height}`;
+      const at = cams.findIndex((c) => c.deviceId === id);
+      info.textContent = `Showing ${camName(cams[at], at)} at ${s.width}×${s.height}`;
     } catch (e) { info.textContent = 'Camera failed to start: ' + e.message; }
   };
-  const ref = openModal({ title: 'Camera test', body: h('div', {}, info, list, video), onClose: stop });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('camera', () => `${cams.length} camera(s): ${cams.map((c) => c.label).join(', ')}`, ref)));
+  const camName = (c, n) => (c?.label || '').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/i, '').replace(/_/g, ' ') || `Camera ${n + 1}`;
+  const ref = openModal({ title: 'Camera test', body: h('div', {}, info, list, video, extra), onClose: stop });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('camera', () => `${cams.length} camera(s): ${cams.map(camName).join(', ')}` + (rear ? ` · Rear camera: ${rear}` : ''), ref)));
+  // A rear camera wired to the Intel imaging chip gives a picture only with the Windows driver.
+  api('/api/cameras').then((c) => {
+    if (!c.windows_only) return;
+    rear = 'not tested';
+    const chips = h('div', { class: 'chips' });
+    const draw = () => chips.replaceChildren(...['works in Windows', 'does not work in Windows', 'not tested'].map((x) => h('button', { class: rear === x ? 'on' : '', onclick: () => { rear = x; draw(); } }, x[0].toUpperCase() + x.slice(1))));
+    draw();
+    const saved = h('p', { class: 'muted' });
+    const save = h('button', { onclick: async () => {
+      save.disabled = true; saved.textContent = 'Saving…';
+      try {
+        const r = await api('/api/cameras/details', { method: 'POST' });
+        saved.textContent = `Saved ${r.file} (${r.where}).` + (r.persistent ? '' : ' This is not on the pen drive and is lost at shutdown.');
+      } catch (_) { saved.textContent = 'Saving did not work. Try again.'; }
+      save.disabled = false;
+    } }, 'Save camera details');
+    const picture = h('canvas', { class: 'rearpic', hidden: true }), rearText = h('p', { class: 'muted' });
+    const tryRear = h('button', { class: 'primary', onclick: async () => {
+      tryRear.disabled = true;
+      let j;
+      try {
+        j = await api('/api/jobs/rear_camera', { method: 'POST', body: {} });
+        while (j.status === 'running') { rearText.textContent = j.message; await new Promise((r) => setTimeout(r, 500)); j = await api(`/api/jobs/${j.id}`); }
+        if (j.result?.verdict !== 'good') throw new Error(j.result?.error || j.message);
+        const raw = new Uint8Array(await (await fetch('/api/cameras/rear.nv12')).arrayBuffer());
+        drawNv12(picture, raw, j.result.width, j.result.height);
+        picture.hidden = false; rear = 'works in Pulse';
+        rearText.textContent = 'This picture comes from the rear camera. Press the button again for a new one.';
+      } catch (e) { rearText.textContent = `${e.message} Press Save camera details and send the file, so it can be fixed.`; }
+      tryRear.disabled = false;
+    } }, 'Try the rear camera');
+    const rearCard = c.rear ? h('div', { class: 'card' }, h('div', { class: 'cardhead' }, h('h4', {}, 'Rear camera'), h('span', { class: 'tag' }, 'Experimental')),
+      h('p', {}, 'Pulse has test drivers for this model. The wiring comes from two similar tablets, not from Panasonic, so there is a small risk for the camera. Try it on a unit that you can spare first.'),
+      c.rear.secure_boot ? h('p', { class: 'warnc' }, 'Secure Boot is on and blocks these drivers. Turn it off in the BIOS setup for this test, then turn it on again.') : tryRear, rearText, picture) : null;
+    extra.replaceChildren(rearCard || '', h('div', { class: 'card warnbox' }, h('b', {}, c.rear ? 'Other way: test the rear camera in Windows' : 'This unit has a camera that Pulse cannot show yet'),
+      h('p', {}, `Usually the rear camera. It is wired to the Intel imaging chip${c.windows_only.sensors.length ? ` (sensor ${c.windows_only.sensors.join(', ')})` : ''}${c.rear ? '. ' : ", and Pulse does not know this model's wiring yet. "}A missing picture here is not a fault.`),
+      h('p', {}, 'To test it: start Windows, open the Camera app and tap the switch camera button. Then pick the result:'), chips,
+      h('p', {}, 'To help add this camera to Pulse, save its details to the pen drive. No personal data is included.'), save, saved));
+  }).catch(() => {});
   try {
     const tmp = await navigator.mediaDevices.getUserMedia({ video: true });  // unlocks device labels
     tmp.getTracks().forEach((t) => t.stop());
   } catch (_) {}
   cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
-  if (!cams.length) { info.textContent = 'No camera detected.'; return; }
-  cams.forEach((c, n) => list.append(h('button', { onclick: () => start(c.deviceId) }, c.label || `Camera ${n + 1}`)));
+  if (!cams.length) { info.textContent = 'No camera that works in Pulse was found.'; video.remove(); return; }
+  cams.forEach((c, n) => list.append(h('button', { onclick: () => start(c.deviceId) }, camName(c, n))));
   start(cams[0].deviceId);
 };
 
@@ -507,8 +560,8 @@ TESTS.audio = () => {
   const meter = h('div', { class: 'meter' }, meterBar);
   const micText = h('div', { class: 'statusline muted' }, 'Press Record, then talk or tap near the microphone.');
   const spkName = h('div', { class: 'devname' }, '…'), micName = h('div', { class: 'devname' }, '…');
-  const vol = h('input', { type: 'range', min: 0, max: 100, value: 85, 'aria-label': 'Volume' });
-  const volText = h('span', { class: 'muted' }, '85%');
+  const vol = h('input', { type: 'range', min: 0, max: 100, value: 70, 'aria-label': 'Volume' });
+  const volText = h('span', { class: 'muted' }, '70%');
   const noDev = h('div', { class: 'card warnbox', hidden: true });
   const spkBtns = [], micBtns = [];
 
@@ -585,69 +638,105 @@ TESTS.audio = () => {
       h('div', { class: 'voliline' }, h('span', { class: 'muted' }, 'Volume'), vol, volText), status),
     h('div', { class: 'card' }, h('div', { class: 'cardhead' }, h('h4', {}, 'Microphone'), micName),
       meter, micText, h('div', { class: 'chips' }, micBtns)),
-    h('p', { class: 'small muted' }, 'Headphone jack: plug headphones in and play the tones again. Listen for crackle or buzzing, and check that left and right are on the correct sides.'));
+    h('p', { class: 'small muted' }, 'Headphone jack: plug headphones in and play the sound again. Listen for crackle or buzzing, and check that left and right are on the correct sides.'));
   const ref = openModal({ title: 'Sound test', body, onClose: () => { alive = false; clearInterval(timer); if (current) api(`/api/jobs/${current.id}/cancel`, { method: 'POST' }).catch(() => {}); } });
   ref.el.append(h('div', { class: 'mf' }, verdictButtons('audio', () => `Speakers ${spoke ? 'played' : 'not played'}${micResult ? '; microphone: ' + micResult.verdict : ''}`, ref)));
 };
 
 // ---------------- Ports ----------------
+const PORT_ICONS = {
+  usb: '<path d="M12 3v14M12 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM8 7l4-4 4 4M7 10v3l5 3M17 9v3l-5 3"/>',
+  usbc: '<rect x="3" y="8" width="18" height="8" rx="4"/><path d="M7 12h10"/>',
+  ethernet: '<path d="M4 4h16v13h-4v3H8v-3H4zM8 8v3M11 8v3M13 8v3M16 8v3"/>',
+  video: '<path d="M3 8h18v5l-3 4H6l-3-4zM7 11h10"/>',
+  sd: '<path d="M7 3h10a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V7zM10 6v3M13 6v3"/>',
+  jack: '<path d="M4 15v-3a8 8 0 0 1 16 0v3M4 15h3v5H5a1 1 0 0 1-1-1zM20 15h-3v5h2a1 1 0 0 0 1-1z"/>',
+  smartcard: '<rect x="3" y="6" width="18" height="12" rx="2"/><rect x="6" y="10" width="5" height="4"/>',
+  serial: '<path d="M3 8h18l-2 8H5zM8 11h.01M12 11h.01M16 11h.01M10 13.5h.01M14 13.5h.01"/>',
+};
 TESTS.ports = () => {
-  const usbEl = h('div'), ethEl = h('div'), dispEl = h('div');
-  let state = { seen: [], ports_tested: [] };
-  const draw = async () => {
-    try { state = await api('/api/usb'); } catch (_) { return; }
-    usbEl.replaceChildren(state.seen.length
-      ? kv(state.seen.map((s) => [`Port ${s.port}`, `${s.speed} · ${s.manufacturer} ${s.product} (${s.time})`]))
-      : h('p', { class: 'muted' }, 'Nothing plugged in yet.'));
+  const manual = new Set();
+  let data = { ports: [] }, alive = true;
+  const grid = h('div', { class: 'portgrid' }), head = h('div', { class: 'kbprog' }), count = h('div', { class: 'portcount' });
+  const isOk = (p) => p.ok || manual.has(p.id);
+  const send = async (path, body) => { try { data = await api(path, { method: 'POST', body }); S.ports = data; } catch (_) { return; } if (alive) draw(); };
+  const fix = (body) => send('/api/ports/correct', body);
+  const draw = () => {
+    const ok = data.ports.filter(isOk).length;
+    head.replaceChildren(h('b', { class: 'kbcount' }, `${ok} of ${data.ports.length} ports work`),
+      h('div', { class: 'meter2' }, h('i', { style: `width:${data.ports.length ? ok / data.ports.length * 100 : 0}%` })));
+    count.replaceChildren(h('div', {}, h('b', {}, 'How many normal USB ports does this unit have?'),
+      h('div', { class: 'small muted' }, data.usb_corrected ? 'Set by you and remembered for this model.' : 'Laptops often report this wrong. Count them, and Pulse remembers it for this model.')),
+      h('div', { class: 'stepper' }, h('button', { 'aria-label': 'One less', disabled: data.usb_count <= 0, onclick: () => fix({ usb: data.usb_count - 1 }) }, '−'), h('b', {}, data.usb_count ?? '…'),
+        h('button', { 'aria-label': 'One more', onclick: () => fix({ usb: data.usb_count + 1 }) }, '+')),
+      data.hidden ? h('button', { class: 'ghost', onclick: () => fix({ show_all: true }) }, `Show ${plural(data.hidden, 'removed port')}`) : '');
+    grid.replaceChildren(...data.ports.map((p) => h('div', { class: 'port' + (isOk(p) ? ' ok' : '') + (p.manual ? ' manual' : ''), 'data-id': p.id,
+      onclick: p.manual ? () => { manual.has(p.id) ? manual.delete(p.id) : manual.add(p.id); draw(); } : null },
+      h('span', { class: 'ico', html: `<svg viewBox="0 0 24 24" aria-hidden="true">${PORT_ICONS[p.kind] || PORT_ICONS.usb}</svg>` }),
+      h('div', {}, h('div', { class: 'pname' }, p.name), h('div', { class: 'pdetail' }, p.detail)),
+      isOk(p) || p.kind === 'usb' ? h('span', { class: 'state' }, isOk(p) ? '✓ Works' : 'Waiting')
+        : h('div', { class: 'pside' }, h('span', { class: 'state' }, p.manual ? 'Tap when OK' : 'Waiting'),
+          h('button', { class: 'plain', onclick: (e) => { e.stopPropagation(); fix({ hide: p.id }); } }, 'Not on this unit')))));
   };
-  const drawSlow = async () => {
-    try {
-      const e = await api('/api/radios/ethernet');
-      ethEl.replaceChildren(e.ports.length ? kv(e.ports.map((p) => [p.name, h('span', { class: p.link ? 'good' : 'muted' }, p.link ? `Link up ${p.speed_mbps} Mb/s` : 'No link: plug in a live network cable')]))
-        : h('p', { class: 'muted' }, 'No wired network port detected.'));
-      const ds = await api('/api/displays');
-      dispEl.replaceChildren(h('p', {}, ds.map((d) => `${d.connector}: ${d.resolution}`).join(' · ') || 'None'));
-    } catch (_) {}
-  };
-  draw(); drawSlow();
-  const t1 = setInterval(draw, 1000), t2 = setInterval(drawSlow, 4000);
+  const load = async () => { let d; try { d = await api('/api/ports'); } catch (_) { return; } if (!alive || pressing) return; S.ports = data = d; draw(); };
+  load();
+  const timer = setInterval(load, 1200);
   const body = h('div', {},
-    h('div', { class: 'section' }, h('h4', {}, 'USB'), h('p', { class: 'muted' }, 'Plug a USB stick (a USB 3 stick shows the port speed best) into each port in turn, including any on a docked keyboard. Every port where it is detected is listed below.'), usbEl,
-      h('button', { onclick: async () => { await api('/api/usb/reset', { method: 'POST' }); draw(); } }, 'Clear list')),
-    h('div', { class: 'section' }, h('h4', {}, 'Ethernet'), ethEl),
-    h('div', { class: 'section' }, h('h4', {}, 'Video out (HDMI / VGA)'), h('p', { class: 'muted small' }, 'Connect an external monitor: a new connected output appears here.'), dispEl),
-    h('p', { class: 'small muted' }, 'Serial port, SD reader, smart card and docking connector: check by hand as needed.'));
-  const ref = openModal({ title: 'Ports test', body, onClose: () => { clearInterval(t1); clearInterval(t2); } });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('ports', () => `USB ports OK: ${state.ports_tested.join(', ') || 'none'}`, ref)));
+    h('p', { class: 'muted' }, 'Move a USB stick from port to port. Each port turns green once it works and stays green. USB ports are numbered in the order you test them.'),
+    head, grid, count);
+  const ref = openModal({ title: 'Ports test', body, onClose: () => { alive = false; clearInterval(timer); } });
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('ports', () => {
+    const missing = data.ports.filter((p) => !isOk(p)).map((p) => p.name);
+    return `${data.ports.length - missing.length} of ${data.ports.length} work` + (missing.length ? ` · not tested: ${missing.join(', ')}` : '');
+  }, ref, [h('button', { onclick: () => { manual.clear(); send('/api/ports/reset'); } }, 'Start again')])));
 };
 
-// ---------------- Radios ----------------
+// ---------------- Wireless ----------------
+const bars = (dbm) => (dbm == null ? '' : dbm > -55 ? 'strong' : dbm > -70 ? 'good signal' : 'weak');
 TESTS.radios = () => {
   const results = {};
-  const section = (key, title, desc, fmt) => {
-    const out = h('div');
-    const btn = h('button', { class: 'primary', onclick: async () => {
-      btn.disabled = true; out.replaceChildren(h('p', { class: 'muted' }, 'Running… (up to 30 s)'));
-      try { const r = await api(`/api/radios/${key}`); results[key] = r; out.replaceChildren(fmt(r)); }
-      catch (e) { out.replaceChildren(h('p', { class: 'bad' }, e.message)); }
-      btn.disabled = false;
-    } }, `Test ${title}`);
-    return h('div', { class: 'section' }, h('h4', {}, title), h('p', { class: 'muted small' }, desc), btn, out);
+  let alive = true;
+  const radio = (key, title, fmt) => {
+    const state = h('span', { class: 'state' }), out = h('div', { class: 'rbody' });
+    const card = h('div', { class: 'radio' }, h('div', { class: 'cardhead' }, h('h4', {}, title), state), out);
+    const run = async () => {
+      card.className = 'radio busy'; state.textContent = 'Checking…'; out.replaceChildren(h('p', { class: 'muted' }, 'Up to 30 seconds'));
+      let r;
+      try { r = await api(`/api/radios/${key}`); } catch (e) { r = { ok: false, error: 'The check did not run.' }; }
+      if (!alive) return;
+      results[key] = r;
+      const absent = !r.ok && /no .*(detected|found|data)/i.test(r.error || '');
+      card.className = 'radio ' + (r.ok ? 'ok' : absent ? 'absent' : 'bad');
+      state.textContent = r.ok ? '✓ Works' : absent ? 'Not found' : 'Problem';
+      out.replaceChildren(r.ok ? fmt(r) : h('p', { class: 'muted' }, absent ? 'None detected. Fine if this unit does not have it.' : r.error || 'Failed'),
+        h('button', { class: 'ghost', onclick: run }, 'Check again'));
+    };
+    run();
+    return card;
   };
-  const okLine = (r, text) => h('p', { class: r.ok ? 'good' : 'bad' }, r.ok ? text : (r.error || 'Failed'));
+  const list = (rows) => h('ul', { class: 'rlist' }, rows.map(([a, b]) => h('li', {}, h('span', {}, a), h('span', { class: 'muted' }, b))));
   const body = h('div', {},
-    S.summary.rfkill.some((r) => r.hard_blocked) ? h('p', { class: 'bad' }, 'A radio is HARD-blocked: turn on the wireless switch or check BIOS settings.') : null,
-    section('wifi', 'Wi-Fi', 'Scans for nearby networks.', (r) => h('div', {}, okLine(r, `${r.count} networks seen on ${r.interface} (${r.driver})`),
-      r.networks?.length ? kv(r.networks.slice(0, 8).map((n) => [n.ssid, `${n.signal ?? '?'} dBm`])) : null)),
-    section('bluetooth', 'Bluetooth', 'Scans for 10 s. Have a phone with Bluetooth visible nearby.', (r) => h('div', {}, okLine(r, `${r.adapter}: ${r.count} devices found`),
-      r.devices?.length ? kv(r.devices.slice(0, 8).map((d) => [d.addr, d.name])) : null)),
-    section('wwan', 'LTE / WWAN', 'Detects the mobile broadband module and SIM.', (r) => h('div', {}, okLine(r, 'Modem detected'),
-      ...(r.modems || []).map((m) => kv([['Modem', `${m.manufacturer} ${m.model}`], ['Firmware', m.firmware], ['IMEI', m.imei], ['State', m.state], ['SIM', m.sim ? 'inserted' : 'none'], ['Signal', m.signal_pct != null ? `${m.signal_pct}%` : '—']])))),
-    section('gps', 'GPS', 'Looks for a GPS receiver. A position fix needs a view of the sky.', (r) => h('div', {}, okLine(r, `GPS on ${r.port} @ ${r.baud}: ${r.fix ? 'FIX' : 'no fix yet'} · ${r.satellites} satellites`),
-      r.note ? h('p', { class: 'muted small' }, r.note) : null, r.sample ? h('pre', { class: 'out' }, r.sample.join('\n')) : null)),
-  );
-  const ref = openModal({ title: 'Radios', body });
-  ref.el.append(h('div', { class: 'mf' }, verdictButtons('radios', () => Object.entries(results).map(([k, r]) => `${k} ${r.ok ? 'OK' : 'FAIL'}`).join(' · '), ref)));
+    S.summary.rfkill.some((r) => r.hard_blocked) ? h('div', { class: 'card warnbox' }, 'Wireless is switched off by a switch or the BIOS. Turn it on, then check again.') : null,
+    h('div', { class: 'radiogrid' },
+      radio('wifi', 'Wi-Fi', (r) => h('div', {}, h('p', {}, `${r.count} networks found`), list((r.networks || []).slice(0, 4).map((n) => [n.ssid, bars(n.signal)])))),
+      radio('bluetooth', 'Bluetooth', (r) => h('div', {}, h('p', {}, r.count ? `${r.count} devices nearby` : 'Adapter works. No devices nearby.'),
+        list((r.devices || []).filter((d) => d.name && !/^[0-9A-F-]{17}$/i.test(d.name)).slice(0, 4).map((d) => [d.name, ''])))),
+      radio('wwan', 'Mobile data', (r) => h('div', {}, ...(r.modems || []).map((m) => list([['Modem', m.model || 'Found'], ['SIM card', m.sim ? 'Inserted' : 'None'],
+        ['IMEI', m.imei || '—'], ['Signal', m.signal_pct != null ? `${m.signal_pct}%` : '—']])))),
+      radio('gps', 'GPS', (r) => h('div', {}, ...r.receivers.map((g) => h('div', {}, list([
+        ['GPS chip', g.chip], ['Where', g.where], g.firmware && ['Firmware', g.firmware],
+        ['Receiver', g.silent ? 'Found, but sends no data' : 'Sending data'],
+        ['Satellites in view', g.systems.join(', ') || String(g.satellites)],
+        ['Used for the position', String(g.used)],
+        g.best_signal && ['Best signal', `${g.best_signal} dB (${g.best_signal >= 35 ? 'good' : g.best_signal >= 25 ? 'fair' : 'weak'})`],
+        ['Position', g.fix && g.lat != null ? `${g.lat}, ${g.lon}` : 'Not yet'],
+        g.fix && g.altitude_m && ['Height', `${g.altitude_m} m`], g.utc && ['Satellite time', g.utc],
+      ].filter(Boolean)))),
+        h('p', { class: 'muted small' }, r.receivers.some((g) => g.fix) ? 'The position comes from satellites through this chip, not from Wi-Fi.'
+          : 'A position needs a view of the sky and can take a few minutes. It only comes from satellites through this chip, never from Wi-Fi.')))));
+  const ref = openModal({ title: 'Wireless test', body, onClose: () => { alive = false; } });
+  const label = { wifi: 'Wi-Fi', bluetooth: 'Bluetooth', wwan: 'Mobile data', gps: 'GPS' };
+  ref.el.append(h('div', { class: 'mf' }, verdictButtons('radios', () => Object.entries(results).map(([k, r]) => `${label[k]} ${r.ok ? 'works' : 'not working'}`).join(' · '), ref)));
 };
 
 // ---------------- Grade & save ----------------

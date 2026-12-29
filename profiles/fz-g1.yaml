@@ -8,7 +8,7 @@ expect:
   pen: optional              # digitizer-pen configurations only
   batteries_min: 1
   cameras: optional
-tiles: [system, battery, storage, memory, cpu, touch, screen, camera, audio, ports, radios]
+tiles: [system, battery, storage, memory, cpu, touch, screen, camera, audio, ports, radios, locks]
 checklist_extra:
   - Port covers / hinges OK
   - Tablet buttons (A1, A2, power, volume) OK

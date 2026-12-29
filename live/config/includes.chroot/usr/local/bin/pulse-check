@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Print the dashboard's health check in the console."""
+import json
+import urllib.request
+
+data = json.load(urllib.request.urlopen("http://127.0.0.1:8080/api/doctor", timeout=90))
+for c in data["checks"]:
+    print(f"[{c['status'].upper():4}] {c['title']}: {c['detail']}")
+    if c["fix"]:
+        print(f"       -> {c['fix']}")

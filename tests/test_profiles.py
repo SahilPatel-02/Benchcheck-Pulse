@@ -76,8 +76,9 @@ def test_keyboard_layouts_are_valid():
     full = json.loads((folder / "full-us.json").read_text(encoding="utf-8"))
     keys = full["keys"]
     flat = [k[0] for k in keys]
-    for needed in ("KEY_KP0", "KEY_KPENTER", "KEY_NUMLOCK", "KEY_PAUSE", "KEY_RIGHTMETA", "KEY_LEFTMETA", "KEY_VOLUMEUP", "KEY_F12", "KEY_COMPOSE"):
+    for needed in ("KEY_KP0", "KEY_KPENTER", "KEY_NUMLOCK", "KEY_PAUSE", "KEY_RIGHTMETA", "KEY_LEFTMETA", "KEY_F12", "KEY_COMPOSE"):
         assert needed in flat
+    assert len(keys) == 104                             # the whole full-size board, always tested
     for i, a in enumerate(keys):                       # no two keys overlap, and all fit in the drawing
         assert a[2] + a[4] <= full["width"] + 1e-6 and a[3] + a[5] <= full["height"] + 1e-6, a[0]
         for b in keys[i + 1:]:

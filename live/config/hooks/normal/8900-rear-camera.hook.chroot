@@ -1,0 +1,18 @@
+#!/bin/sh
+# Builds the rear camera drivers for the Panasonic CF-33 from Debian's kernel source.
+# Why and how: /usr/src/pulse-camera/README.md
+set -e
+KERNEL=$(ls /lib/modules | sort -V | tail -n 1)
+SERIES=$(echo "$KERNEL" | cut -d. -f1,2)
+apt-get install -y --no-install-recommends "linux-headers-$KERNEL" "linux-source-$SERIES" build-essential xz-utils
+/usr/src/pulse-camera/build.sh "/usr/src/linux-source-$SERIES.tar.xz" "/lib/modules/$KERNEL/build" /usr/lib/pulse/rear-camera
+for m in /usr/lib/pulse/rear-camera/*.ko; do
+  modinfo -F vermagic "$m" | grep -q "^$KERNEL " || { echo "$m is not for kernel $KERNEL"; exit 1; }
+done
+cp /usr/src/pulse-camera/README.md /usr/lib/pulse/rear-camera/
+apt-get purge -y "linux-headers-$KERNEL" "linux-source-$SERIES" build-essential
+apt-get autoremove -y --purge
+rm -rf /usr/src/pulse-camera
+# The clean-up must not take anything that Pulse needs.
+command -v chromium cam smartctl mmcli >/dev/null
+ls /boot/vmlinuz-"$KERNEL" >/dev/null

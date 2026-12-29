@@ -25,6 +25,12 @@ amd64-microcode
 cage
 chromium
 xwayland
+# safe graphics mode: a plain X server that needs no graphics driver
+xserver-xorg-core
+xserver-xorg-video-fbdev
+xserver-xorg-video-vesa
+xserver-xorg-input-libinput
+x11-utils
 mesa-utils
 libgl1-mesa-dri
 mesa-vulkan-drivers
@@ -41,6 +47,10 @@ alsa-utils
 alsa-ucm-conf
 pipewire-bin
 pulseaudio-utils
+
+# --- rear cameras behind Intel's imaging chip ---
+libcamera-tools
+libcamera-ipa
 
 # --- backend ---
 python3
@@ -70,4 +80,6 @@ modemmanager
 dosfstools
 exfatprogs
 ntfs-3g
+python3-hivex
+util-linux
 kbd

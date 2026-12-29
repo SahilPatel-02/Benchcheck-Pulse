@@ -3,28 +3,35 @@
 Run (as root, on the unit):  python3 -m uvicorn backend.app:app --host 127.0.0.1 --port 8080
 """
 import asyncio
+import os
 import subprocess
+import threading
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
-from . import jobs, labels, profiles, report
-from .probes import (audio, battery, cpu_stress, disk_tests, input_events, leds, memtest,  # noqa: F401
-                     radios, storage, sysinfo, usb_ports)
+from . import doctor, hotkeys, jobs, labels, profiles, report
+from .probes import (audio, battery, cameras, cpu_stress, disk_tests, facts, gps, input_events, leds, locks, memtest,  # noqa: F401
+                     ports, radios, storage, sysinfo)
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 
 app = FastAPI(title="Pulse")
-_usb = None
+_ports = None
 _cache = {}
+_locks_lock = asyncio.Lock()
 
 
 @app.on_event("startup")
 def _start():
-    global _usb
-    _usb = usb_ports.Tracker()
+    global _ports
+    dmi = sysinfo.dmi()
+    _ports = ports.Tracker(settings=ports.Settings(lambda: os.path.join(report.find_target()["dir"], "SETTINGS"),
+                                                   f"{dmi['sys_vendor']} {dmi['product_name']}".strip()))
+    hotkeys.start()
+    threading.Thread(target=gps.find_internal, daemon=True).start()
 
 
 def _system():
@@ -47,6 +54,11 @@ async def summary():
     }
 
 
+@app.get("/api/facts")
+async def get_facts():
+    return await asyncio.to_thread(facts.collect)
+
+
 @app.get("/api/battery")
 def get_battery():
     return battery.collect()
@@ -58,9 +70,39 @@ async def get_storage():
     return _cache["storage"]
 
 
+@app.get("/api/locks")
+async def get_locks(fresh: bool = False):
+    """Signs of MDM / Autopilot / Absolute. Read once, then kept; ?fresh=true reads the drive again."""
+    async with _locks_lock:              # two requests at once must not mount the drive twice
+        if fresh or "locks" not in _cache:
+            _cache["locks"] = await asyncio.to_thread(locks.collect)
+        return _cache["locks"]
+
+
 @app.get("/api/displays")
 def get_displays():
     return sysinfo.displays()
+
+
+@app.get("/api/cameras")
+def get_cameras():
+    return cameras.collect()
+
+
+@app.get("/api/cameras/rear.nv12")
+def rear_picture():
+    path = cameras.last_frame(cameras.REAR_DIR) if os.path.isdir(cameras.REAR_DIR) else None
+    if not path:
+        raise HTTPException(404)
+    with open(path, "rb") as f:
+        return Response(f.read(), media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/cameras/details")
+async def save_camera_details():
+    target = report.find_target()
+    name = await asyncio.to_thread(cameras.save_details, os.path.join(target["dir"], "LOGS"))
+    return {"file": "LOGS/" + name, "where": target["where"], "persistent": target["persistent"]}
 
 
 @app.get("/api/inputs")
@@ -82,21 +124,50 @@ def set_kbd_backlight(body: dict = Body(...)):
     return {"ok": True}
 
 
-@app.get("/api/usb")
-def get_usb():
-    return _usb.state()
+@app.get("/api/ports")
+def get_ports():
+    return _ports.state()
 
 
-@app.post("/api/usb/reset")
-def reset_usb():
-    _usb.reset()
-    return _usb.state()
+@app.post("/api/ports/reset")
+def reset_ports():
+    _ports.reset()
+    return _ports.state()
+
+
+@app.post("/api/ports/correct")
+def correct_ports(body: dict = Body(...)):
+    """The technician corrects the list for this model: {"usb": 3}, {"hide": "video:HDMI"} or {"show_all": true}"""
+    _ports.correct(usb=body.get("usb"), hide=body.get("hide"), show_all=bool(body.get("show_all")))
+    return _ports.state()
+
+
+# ---- troubleshooting (Ctrl+Alt+T in the dashboard) ----
+@app.get("/api/doctor")
+async def doctor_check():
+    return await asyncio.to_thread(doctor.check)
+
+
+@app.get("/api/doctor/details")
+async def doctor_details():
+    return await asyncio.to_thread(doctor.details)
+
+
+@app.post("/api/doctor/action")
+async def doctor_action(body: dict = Body(...)):
+    name = str(body.get("name", ""))
+    if name == "save-log":
+        return await asyncio.to_thread(doctor.save_log)
+    if name not in doctor.ACTIONS:
+        raise HTTPException(404, "unknown action")
+    subprocess.Popen(doctor.ACTIONS[name])
+    return {"ok": True}
 
 
 @app.get("/api/radios/{which}")
 async def get_radio(which: str):
     fn = {"wifi": radios.wifi_scan, "bluetooth": radios.bluetooth_scan,
-          "wwan": radios.wwan, "gps": radios.gps, "rfkill": radios.rfkill,
+          "wwan": radios.wwan, "gps": gps.check, "rfkill": radios.rfkill,
           "ethernet": radios.ethernet}.get(which)
     if fn is None:
         raise HTTPException(404)
@@ -163,7 +234,7 @@ async def save_report(payload: dict = Body(...)):
     system = await asyncio.to_thread(_system)
     stor = _cache.get("storage") or await asyncio.to_thread(storage.collect)
     return await asyncio.to_thread(report.save, payload, system, battery.collect(), stor,
-                                   profiles.match(system["dmi"]))
+                                   profiles.match(system["dmi"]), await get_locks())
 
 
 # ---- QR labels for the unit's parts ----
@@ -190,7 +261,7 @@ async def save_labels(body: dict = Body(...)):
 
 @app.post("/api/console")
 def technician_console():
-    """Switch to the text console (tty2) for troubleshooting. Back: Ctrl+Alt+F1, or type  sudo chvt 1"""
+    """Switch to the text console (tty2) for troubleshooting. Back: Ctrl+Alt+F1, or type  back"""
     rc = subprocess.run(["chvt", "2"], capture_output=True).returncode
     if rc != 0:
         raise HTTPException(500, "could not switch to the text console")

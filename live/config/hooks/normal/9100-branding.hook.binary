@@ -6,10 +6,21 @@ for base in . binary; do
   for f in "$base"/boot/grub/*.cfg "$base"/isolinux/*.cfg "$base"/boot/grub/*/*.cfg; do
     [ -f "$f" ] || continue
     if grep -q "Live system" "$f"; then
-      sed -i 's/Live system/Pulse by Sahil Patel/g' "$f"
+      sed -i -e 's/Live system (amd64 fail-safe mode)/Pulse - safe graphics mode (if the screen stays black)/g' \
+             -e 's/Live system (amd64)/Pulse by Sahil Patel/g' -e 's/Live system/Pulse by Sahil Patel/g' "$f"
       echo "branding: renamed boot menu entries in $f"
     fi
   done
+done
+# Safe mode on old-style BIOS units: let the boot menu set up the picture (vga=791 is 1024x768). Without it the
+# display server uses its VESA driver, which crashes every time the screen returns from the text console.
+# UEFI units do not need this: their firmware always sets up the picture.
+for base in . binary; do
+  f="$base/isolinux/live.cfg"
+  [ -f "$f" ] || continue
+  sed -i '/append .*nomodeset/{/vga=/!s/nomodeset/nomodeset vga=791/}' "$f"
+  grep -q "nomodeset vga=791" "$f" || { echo "safe mode: no nomodeset entry found in $f"; exit 1; }
+  echo "safe mode: the boot menu sets up the picture in $f"
 done
 echo "branding: done (working folder: $(pwd))"
 exit 0

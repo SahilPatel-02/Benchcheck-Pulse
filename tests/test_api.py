@@ -76,9 +76,15 @@ def test_unknown_radio_and_power_actions_are_rejected(fake_unit):
     assert fake_unit.post("/api/power/format-disk").status_code == 404
 
 
-def test_usb_tracker_starts_empty(fake_unit):
-    assert fake_unit.post("/api/usb/reset").status_code == 200
+def test_ports_answer_even_with_nothing_to_find(fake_unit):
+    r = fake_unit.get("/api/ports")
+    assert r.status_code == 200 and isinstance(r.json()["ports"], list)
 
+
+def test_troubleshooting_checks_and_unknown_action(fake_unit):
+    checks = fake_unit.get("/api/doctor").json()["checks"]
+    assert checks and all(c["status"] in ("ok", "warn", "bad") for c in checks)
+    assert fake_unit.post("/api/doctor/action", json={"name": "format-disk"}).status_code == 404
 
 def test_save_report(fake_unit, tmp_path, monkeypatch):
     monkeypatch.setattr(report, "find_target",
@@ -105,3 +111,9 @@ def test_long_tests_api(fake_unit):
     assert fake_unit.post("/api/jobs/cpu", json={"colour": "red"}).status_code == 400
     assert fake_unit.get("/api/jobs/nope").status_code == 404
     assert any(j["id"] == job_id for j in fake_unit.get("/api/jobs").json())
+
+
+def test_camera_details_can_be_saved(fake_unit, tmp_path, monkeypatch):
+    monkeypatch.setattr(report, "find_target", lambda: {"dir": str(tmp_path / "out"), "where": "test", "persistent": True})
+    r = fake_unit.post("/api/cameras/details").json()
+    assert (tmp_path / "out" / r["file"]).exists()

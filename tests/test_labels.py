@@ -23,8 +23,8 @@ def test_collect_parts_lists_what_the_unit_reports():
     parts = labels.collect_parts(system, battery, storage)
     names = [p["part"] for p in parts]
     assert names[0].startswith("Unit: Panasonic CF-54") and parts[0]["sn"] == "8KTTA82662"
-    assert any(n.startswith("RAM DIMM A") for n in names) and any(n.startswith("Battery") for n in names)
-    assert any(n.startswith("Drive nvme0n1") for n in names)
+    assert any(n == "RAM 8 GB (slot 1)" for n in names) and any(n == "Battery" for n in names)
+    assert any(n == "Drive 1" for n in names)
     assert {"Detachable keyboard", "Screen", "Charger"} <= set(names)                     # filled in by hand
     assert all(p["auto"] is False for p in parts if p["part"] == "Charger")
 
