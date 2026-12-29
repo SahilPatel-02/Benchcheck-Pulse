@@ -14,3 +14,6 @@ It has **not** been confirmed by Panasonic.
 
 So nothing is loaded at start. The modules are kept outside the normal driver folder, and `pulse-rear-camera`
 loads them only when someone presses the button in the Camera test. They are not signed, so Secure Boot must be off.
+
+**License.** These drivers change Linux kernel code, so this folder is under the kernel's license, GPL-2.0,
+and not under Pulse's MIT License.

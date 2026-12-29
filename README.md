@@ -153,3 +153,8 @@ Secure Boot. Inside the VM only, `pulse-selftest.service` calls the API and prin
 
 Preview the UI on any PC with a pretend laptop: `python dev/demo_server.py`, then open
 http://127.0.0.1:8090. More ways to test without GitHub Actions: [docs/local-testing.md](docs/local-testing.md).
+
+## License
+
+Pulse is free to use, change and share under the [MIT License](LICENSE). Open-source parts made by others keep
+their own licenses: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

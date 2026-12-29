@@ -33,7 +33,7 @@ cp -a "$ROOT/live/auto" "$ROOT/live/config" "$WORK/"
 
 APP="$WORK/config/includes.chroot/opt/pulse"
 mkdir -p "$APP"
-cp -a "$ROOT/backend" "$ROOT/ui" "$ROOT/profiles" "$APP/"
+cp -a "$ROOT/backend" "$ROOT/ui" "$ROOT/profiles" "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$APP/"
 find "$APP" -name '__pycache__' -prune -exec rm -rf {} +
 
 # Files edited on Windows may have CRLF line endings, which break shell scripts.
