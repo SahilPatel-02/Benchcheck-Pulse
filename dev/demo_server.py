@@ -25,7 +25,7 @@ DEMO_SYSTEM = {
     "memory": {"total_gb": 31.1, "installed_gb": 32, "modules": [
         {"slot": "DIMM A", "size": "16 GB", "type": "DDR5", "speed": "5600 MT/s", "manufacturer": "SK Hynix", "part": "HMCG78AGBSA095N", "serial": "4A2B9C10"},
         {"slot": "DIMM B", "size": "16 GB", "type": "DDR5", "speed": "5600 MT/s", "manufacturer": "SK Hynix", "part": "HMCG78AGBSA095N", "serial": "4A2B9C77"}]},
-    "gpu": ["Intel UHD Graphics"], "displays": [{"connector": "eDP-1", "resolution": "2560x1600", "built_in": True, "maker": "BOE", "model": "NE160QDM-NZ1",
+    "gpu": ["Intel UHD Graphics"], "displays": [{"connector": "eDP-1", "resolution": "2560x1600", "built_in": True, "maker": "BOE", "model": "NE160QDM-NZ1", "type": "IPS",
                                                  "bits": 8, "inches": 16.0, "hz": 165, "made": 2023}],
 }
 DEMO_BATTERY = {"ac_online": True, "charger": {"kind": "usbc", "max_w": 70, "text": "USB-C charger, up to 70 W (20 V, 3.5 A)"},
@@ -52,7 +52,8 @@ leds.collect = lambda: {"screen": [], "keyboard": [{"name": "dell::kbd_backlight
 radios.rfkill = lambda: []
 radios.wifi_interfaces = lambda: ["wlp60s0"]
 audio.list_devices = lambda: DEMO_AUDIO
-DEMO_STICK = {"name": "SanDisk Cruzer", "speed": "USB 2.0", "maker": "0781"}
+DEMO_STICK = {"name": "SanDisk Cruzer", "speed": "USB 2.0", "maker": "0781", "hub": False}
+ports.other_places = lambda sockets: []
 ports.usb_sockets = lambda: ([{"id": f"usb:{n}", "main": True, "usb3": n == 1, "typec": "", "device": DEMO_STICK if n == 2 else None} for n in range(1, 6)], False)
 ports.typec_ports = lambda: {"port0": {"partner": True, "charging": True}, "port1": {"partner": False, "charging": False}}
 ports.other_ports = lambda _: [

@@ -133,7 +133,7 @@ const TILE_FACTS = {
     const all = sm.system.displays || [], d = all[0];
     if (!d) return [];
     return [joinFacts(d.inches && `${d.inches.toFixed(1)} inch`, d.resolution.replace('x', ' × ')),
-      joinFacts(d.hz && `${d.hz} Hz`, d.maker && `${d.maker} panel`, all.length > 1 && plural(all.length - 1, 'extra screen'))];
+      joinFacts(d.hz && `${d.hz} Hz`, (d.maker || d.type) && `${[d.maker, d.type].filter(Boolean).join(' ')} panel`, all.length > 1 && plural(all.length - 1, 'extra screen'))];
   },
   touch: () => {
     const t = devices('touchscreen')[0], pen = devices('pen').length > 0;

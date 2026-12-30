@@ -271,3 +271,5 @@ button.plain{border:0;background:none;padding:4px 0;min-height:0;font-size:12px;
 .bstate{margin:0;font-size:16px} .bnow.warn .bstate{color:var(--warn)} .bnow.good .bstate{color:var(--pass)}
 .powerchart{display:flex;align-items:flex-end;gap:2px;height:110px;margin:8px 0;padding:6px;background:#0c0f13;border:1px solid var(--line);border-radius:10px}
 .powerchart i{flex:1;max-width:14px;background:var(--accent);border-radius:2px 2px 0 0}
+.scrview{position:absolute;inset:0}
+.scrview.flipped{transform:scaleX(-1)}

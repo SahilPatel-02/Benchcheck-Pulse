@@ -448,11 +448,11 @@ TESTS.screen = () => {
   const panel = (S.summary.system.displays || [])[0];
   const body = h('div', {},
     panel ? h('p', { class: 'muted' }, joinFacts(panel.inches && `${panel.inches.toFixed(1)} inch`, panel.resolution.replace('x', ' × '), panel.hz && `up to ${panel.hz} Hz`,
-      joinFacts([panel.maker, panel.model].filter(Boolean).join(' ')), panel.bits && `${panel.bits}-bit colour`, panel.made && `made in ${panel.made}`)) : null,
+      joinFacts([panel.maker, panel.model].filter(Boolean).join(' ')), panel.type && `${panel.type} panel`, panel.bits && `${panel.bits}-bit colour`, panel.made && `made in ${panel.made}`)) : null,
     h('div', { class: 'scrgrid' },
       card('1. Colours', 'Look for blemishes, dead pixels, yellow lines and burn marks.', swatches(SCREEN_COLOURS),
         h('button', { class: 'primary', onclick: () => runScreenSteps(SCREEN_COLOURS) }, 'Start colours')),
-      card('2. Pictures', 'Burn marks and tints often show better on a real scene.', swatches(SCREEN_PICTURES),
+      card('2. Pictures', 'Calm pictures where marks stand out. Not sure? Press Flip: a fault stays where it is, the picture moves.', swatches(SCREEN_PICTURES),
         h('button', { class: 'primary', onclick: () => runScreenSteps(SCREEN_PICTURES) }, 'Start pictures')),
       card('3. Clear burn', 'Seen a mark? Moving colours clear a temporary one in a few minutes. A permanent one stays.',
         h('div', { class: 'burnpreview' }, h('div', { class: 'burnmove strips' })),
@@ -754,6 +754,7 @@ TESTS.grade = () => {
   const drawDefects = () => defectRow.replaceChildren(...allDefects.map((d) => h('button', { class: G.defects.includes(d) ? 'on' : '',
     onclick: () => { G.defects = G.defects.includes(d) ? G.defects.filter((x) => x !== d) : [...G.defects, d]; drawDefects(); } }, d)));
   drawDefects();
+  const tag = h('input', { type: 'text', placeholder: 'Unit or order number (optional, helps you find it later)', value: G.tag || '' });
   const tech = h('input', { type: 'text', placeholder: 'Tech initials (optional)', value: G.tech });
   const notes = h('textarea', { rows: 3, placeholder: 'Notes (optional)' }); notes.value = G.notes;
   const out = h('div');
@@ -764,15 +765,15 @@ TESTS.grade = () => {
     h('div', { class: 'section' }, h('h4', {}, 'Screen grade'), chipRow('screen', GRADES)),
     h('div', { class: 'section' }, h('h4', {}, 'Case grade'), chipRow('case', GRADES)),
     h('div', { class: 'section' }, h('h4', {}, 'Cosmetic / physical defects'), defectRow),
-    h('div', { class: 'section' }, h('h4', {}, 'Tech and notes'), tech, h('div', { style: 'height:8px' }), notes),
+    h('div', { class: 'section' }, h('h4', {}, 'Unit number, tech and notes'), tag, h('div', { style: 'height:8px' }), tech, h('div', { style: 'height:8px' }), notes),
     h('div', { class: 'section' }, h('h4', {}, 'Test results'), summaryTbl), out);
-  const sync = () => { G.tech = tech.value; G.notes = notes.value; };
+  const sync = () => { G.tag = tag.value.trim(); G.tech = tech.value; G.notes = notes.value; };
   const ref = openModal({ title: 'Grade & save report', body, onClose: sync });
   const saveBtn = h('button', { class: 'primary', onclick: async () => {
     sync(); saveBtn.disabled = true;
     try {
       const r = await api('/api/report', { method: 'POST', body: { results: autoResults(), grade: G, components: S.parts.filter((x) => x.pn || x.sn) } });
-      out.replaceChildren(h('p', { class: r.persistent ? 'good' : 'bad' }, `Saved ${r.file} to ${r.where}.` + (r.persistent ? '' : ' Plug in a USB stick and save again to keep it.')));
+      out.replaceChildren(h('p', { class: r.persistent ? 'good' : 'bad' }, `Saved ${r.file} to ${r.where}.` + (r.persistent ? ' To look up any unit later, open FIND-A-UNIT.html in the REPORTS folder.' : ' Plug in a USB stick and save again to keep it.')));
     } catch (e) { out.replaceChildren(h('p', { class: 'bad' }, 'Save failed: ' + e.message)); }
     saveBtn.disabled = false;
   } }, 'Save report');

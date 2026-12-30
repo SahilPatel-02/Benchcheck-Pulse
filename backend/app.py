@@ -101,8 +101,9 @@ def rear_picture():
 @app.post("/api/cameras/details")
 async def save_camera_details():
     target = report.find_target()
-    name = await asyncio.to_thread(cameras.save_details, os.path.join(target["dir"], "LOGS"))
-    return {"file": "LOGS/" + name, "where": target["where"], "persistent": target["persistent"]}
+    unit = report.unit_name((await asyncio.to_thread(_system))["dmi"])
+    name = await asyncio.to_thread(cameras.save_details, os.path.join(target["dir"], unit))
+    return {"file": f"{unit}/{name}", "where": target["where"], "persistent": target["persistent"]}
 
 
 @app.get("/api/inputs")
@@ -256,7 +257,7 @@ async def save_labels(body: dict = Body(...)):
     dmi = system.get("dmi", {})
     unit = f"{dmi.get('sys_vendor', '')} {dmi.get('product_name', '')} {dmi.get('product_serial', '')}".strip() or "unit"
     parts = [p for p in body.get("parts", []) if isinstance(p, dict)]
-    return await asyncio.to_thread(labels.save_sheet, unit, parts)
+    return await asyncio.to_thread(labels.save_sheet, unit, parts, report.unit_name(dmi))
 
 
 @app.post("/api/console")

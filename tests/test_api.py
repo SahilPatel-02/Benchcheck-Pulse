@@ -94,7 +94,7 @@ def test_save_report(fake_unit, tmp_path, monkeypatch):
     r = fake_unit.post("/api/report", json=payload)
     assert r.status_code == 200
     saved = r.json()["file"]
-    assert saved.startswith("CF-33LEPAZT3_1AKSA0001_")
+    assert saved.startswith("CF-33LEPAZT3_1AKSA0001/CF-33LEPAZT3_1AKSA0001_")
     assert (tmp_path / "REPORTS" / saved).exists()
 
 

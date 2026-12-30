@@ -79,14 +79,14 @@ body{{font:13px system-ui,sans-serif;margin:16px}} h1{{font-size:16px;margin:0 0
 <div class="g">{"".join(cells)}</div></body></html>"""
 
 
-def save_sheet(unit: str, parts: list) -> dict:
+def save_sheet(unit: str, parts: list, folder_name: str) -> dict:
     target = report.find_target()
-    folder = os.path.join(target["dir"], "LABELS")
+    folder = os.path.join(target["dir"], folder_name)
     os.makedirs(folder, exist_ok=True)
-    name = f"{report._safe(unit)}_{time.strftime('%Y%m%d-%H%M%S')}.html"
+    name = f"{folder_name}_labels_{time.strftime('%Y%m%d-%H%M%S')}.html"
     path = os.path.join(folder, name)
     with open(path, "w", encoding="utf-8") as f:
         f.write(sheet_html(unit, parts))
     if hasattr(os, "sync"):
         os.sync()
-    return {"file": "LABELS/" + name, "where": target["where"], "persistent": target["persistent"]}
+    return {"file": f"{folder_name}/{name}", "where": target["where"], "persistent": target["persistent"]}

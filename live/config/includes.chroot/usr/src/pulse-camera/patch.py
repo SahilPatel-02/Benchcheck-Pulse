@@ -29,6 +29,10 @@ change("ov8858.c", "\tov8858->reset_gpio = devm_gpiod_get_optional(dev, \"reset\
        "\t\treturn dev_err_probe(dev, ret, \"Failed to set xvclk rate\\n\");\n\n"
        "\tov8858->reset_gpio = devm_gpiod_get_optional(dev, \"reset\",\n")
 
+# Wait for the imaging bridge, as the kernel's OV8865 driver does, instead of giving up.
+change("ov8858.c", "\t\tdev_err(dev, \"Failed to get endpoint\\n\");\n\t\treturn -EINVAL;\n",
+       "\t\treturn dev_err_probe(dev, -EPROBE_DEFER, \"Waiting for the imaging bridge\\n\");\n")
+
 # The power chip: the CF-33's rails and pins (see README.md). VIO reuses the Surface Go entry: always on, 1.8 V.
 change("tps68470_board_data.c", "static const struct dmi_system_id int3472_tps68470_board_data_table[] = {\n", """\
 #define CF33_RAIL(_name, _uV, _supply)						\\

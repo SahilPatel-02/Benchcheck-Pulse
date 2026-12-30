@@ -119,6 +119,7 @@ DETAIL_COMMANDS = [
                                 "echo \"$n path=$(cat $d/path 2>/dev/null) status=$(cat $d/status 2>/dev/null) uid=$(cat $d/uid 2>/dev/null) "
                                 "node=$(readlink $d/physical_node)\";; esac; done"]),
     ("I2C devices", ["sh", "-c", "for d in /sys/bus/i2c/devices/*; do echo \"$(basename $d) $(cat $d/name) driver=$(readlink $d/driver)\"; done"]),
+    ("Power lines", ["sh", "-c", "for d in /sys/class/regulator/*; do echo \"$(cat $d/name) $(cat $d/state 2>/dev/null) $(cat $d/microvolts 2>/dev/null) users=$(cat $d/num_users)\"; done"]),
     ("Kernel options", ["sh", "-c", "grep -E 'IPU|INT3472|TPS68470|VIDEO_OV|MODULE_SIG|LOCKDOWN' /boot/config-$(uname -r)"]),
     ("Kernel messages", ["sh", "-c", "dmesg | grep -iE 'ipu|cio2|int34|tps68470|ov[0-9]{4}|camera|i2c|clk|regulator|module|imgu'"]),
 ]

@@ -37,7 +37,7 @@ TESTS.troubleshoot = () => {
     tech.replaceChildren(h('p', { class: 'muted' }, 'Collecting…'));
     try {
       const d = await api('/api/doctor/details');
-      tech.replaceChildren(...d.sections.map((s) => h('div', { class: 'section' }, h('h4', {}, s.title), h('pre', { class: 'out' }, s.text))));
+      tech.replaceChildren(...d.sections.map((s) => h('div', { class: 'section' }, h('h4', {}, s.title), h('p', { class: 'muted small' }, s.note), h('pre', { class: 'out' }, s.text))));
     } catch (_) { tech.replaceChildren(h('p', { class: 'bad' }, 'Could not collect the details.')); }
   };
   run();

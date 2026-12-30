@@ -1,9 +1,31 @@
 """Reads EDID: the data block in which a screen describes itself (maker, size, refresh rate)."""
+import re
 import struct
 
 MAKERS = {"AUO": "AU Optronics", "BOE": "BOE", "CMN": "Innolux", "INX": "Innolux", "CSO": "CSOT", "CSW": "CSOT", "LGD": "LG Display",
           "LPL": "LG Display", "SDC": "Samsung Display", "SEC": "Samsung", "SHP": "Sharp", "IVO": "InfoVision", "TMX": "Tianma", "TMA": "Tianma",
           "MEI": "Panasonic", "PAN": "Panasonic", "LEN": "Lenovo", "NCP": "NCP", "JDI": "Japan Display", "KDB": "KD", "HSD": "HannStar"}
+
+# A screen does not say whether it is IPS or TN, but most makers put it in the panel's model number.
+# Only patterns that are certain are listed. Anything else gives no answer instead of a guess.
+PANEL_TYPES = [
+    (r"\bATNA\d\d", "OLED"),                                   # Samsung
+    (r"\b[BG]\d{3}[A-Z]A[A-Z]\d\d", "IPS"),                     # AU Optronics: size, resolution, A = wide view
+    (r"\b[BG]\d{3}[A-Z]T[A-Z]\d\d", "TN"),                      # ... T = TN
+    (r"\bLP\d{3}[A-Z0-9]{3}[ -]?\(?S[A-Z]", "IPS"),             # LG Display: S or T after the dash
+    (r"\bLP\d{3}[A-Z0-9]{3}[ -]?\(?T[A-Z]", "TN"),
+    (r"\bN\d{3}HC[A-Z]", "IPS"), (r"\bN\d{3}(HG|BG)[A-Z]", "TN"),   # Innolux
+    (r"\bN[VES]\d{3}[A-Z0-9]{3}", "IPS"), (r"\bNT\d{3}[A-Z0-9]{3}", "TN"),  # BOE (its wide-view type is called ADS)
+    (r"\bM\d{3}NWF", "IPS"),                                   # InfoVision
+]
+
+
+def panel_type(*texts) -> str:
+    """"IPS", "TN", "OLED", or "" when the model number does not tell."""
+    for pattern, kind in PANEL_TYPES:
+        if any(re.search(pattern, t or "") for t in texts):
+            return kind
+    return ""
 
 
 def _detailed(b):
@@ -67,6 +89,6 @@ def parse(data: bytes) -> dict:
     rates = [m[2] for m in modes if m[:2] == native]
     digital = data[20] & 0x80
     bits = {1: 6, 2: 8, 3: 10, 4: 12}.get(data[20] >> 4 & 7) if digital and data[19] >= 4 else None
-    return {"maker": MAKERS.get(maker, maker), "model": name or (texts[-1] if texts else ""), "bits": bits,
+    return {"maker": MAKERS.get(maker, maker), "model": name or (texts[-1] if texts else ""), "bits": bits, "type": panel_type(name, *texts),
             "inches": round((mm[0] ** 2 + mm[1] ** 2) ** 0.5 / 25.4, 1) if min(mm) else None,
             "hz": round(max(rates)) if rates else top, "made": 1990 + data[17] if data[17] > 10 and data[16] != 0xFF else None}

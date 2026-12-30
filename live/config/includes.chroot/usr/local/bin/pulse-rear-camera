@@ -13,11 +13,19 @@ for m in ipu3_cio2 ipu6_isys intel_ipu6_isys intel_ipu6 ipu_bridge intel_skl_int
   [ ! -d "/sys/module/$m" ] || rmmod "$m"
 done
 modprobe -a videodev mc v4l2-async v4l2-fwnode intel_skl_int3472_common
-insmod "$MODULES/clk-tps68470.ko"
-insmod "$MODULES/tps68470-regulator.ko"
-insmod "$MODULES/gpio-tps68470.ko"
-insmod "$MODULES/ov8858.ko"
+for m in clk-tps68470 tps68470-regulator gpio-tps68470; do      # may still be there from an earlier try
+  [ -d "/sys/module/$(echo $m | tr - _)" ] || insmod "$MODULES/$m.ko"
+done
 insmod "$MODULES/ipu-bridge.ko"
 insmod "$MODULES/intel_skl_int3472_tps68470.ko"
 modprobe ipu3-cio2
 modprobe ipu3-imgu
+# The sensor driver goes last. The power chip switches its lines on in the background, and the imaging chip
+# describes the connection to the sensor. Started before both are done, the sensor driver gives up for good.
+i=0
+until grep -qx AUX2 /sys/class/regulator/*/name 2>/dev/null; do      # the last of the seven power lines
+  i=$((i + 1))
+  [ $i -le 50 ] || { echo "The camera's power lines did not come up."; exit 3; }
+  sleep 0.1
+done
+insmod "$MODULES/ov8858.ko"
