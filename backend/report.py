@@ -4,7 +4,12 @@ Where reports go, in order:
   1. the PULSEREPORT partition on the Pulse stick (made by build.sh)
   2. any other USB stick with a FAT/exFAT/NTFS partition
   3. /tmp/pulse-reports (lost at shutdown; the UI warns about this)
+
+Everything about one unit goes into one folder, REPORTS/<model>_<serial>/. Next to the folders,
+FIND-A-UNIT.html lists all units with a search box, and units.csv is the same list for Excel.
+Both are written again each time a report is saved.
 """
+import csv
 import json
 import os
 import re
@@ -65,6 +70,7 @@ TEMPLATE = """<!DOCTYPE html>
 
 <h2>Grade</h2>
 <table>
+{% if grade.tag %}<tr><th>Unit or order number</th><td><b>{{ grade.tag }}</b></td></tr>{% endif %}
 <tr><th>Overall</th><td><b>{{ grade.overall or "—" }}</b></td></tr>
 <tr><th>Screen</th><td>{{ grade.screen or "—" }}</td></tr>
 <tr><th>Case</th><td>{{ grade.case or "—" }}</td></tr>
@@ -88,7 +94,7 @@ TEMPLATE = """<!DOCTYPE html>
 <tr><th>CPU</th><td>{{ system.cpu.model }} ({{ system.cpu.threads }} threads)</td></tr>
 <tr><th>Memory</th><td>{{ system.memory.installed_gb or system.memory.total_gb }} GB{% for m in system.memory.modules %}<br>{{ m.slot }}: {{ m.size }} {{ m.type }} {{ m.speed }} {{ m.part }}{% endfor %}</td></tr>
 <tr><th>Graphics</th><td>{{ system.gpu|join("<br>"|safe) }}</td></tr>
-<tr><th>Display</th><td>{% for d in system.displays %}{{ d.connector }} {{ d.resolution }} {% endfor %}</td></tr>
+<tr><th>Display</th><td>{% for d in system.displays %}{{ d.connector }} {{ d.resolution }} {{ d.type or "" }} {{ d.maker or "" }} {{ d.model or "" }} {% endfor %}</td></tr>
 </table>
 
 <h2>Battery</h2>
@@ -140,6 +146,72 @@ def _safe(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", s or "").strip("-")[:40] or "unknown"
 
 
+def unit_name(dmi: dict) -> str:
+    """The name of a unit's folder, and the start of every file in it."""
+    return f"{_safe(dmi.get('product_name'))}_{_safe(dmi.get('product_serial'))}"
+
+
+INDEX = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Find a unit</title>
+<style>
+ body{font:15px/1.45 system-ui,Segoe UI,Arial,sans-serif;margin:24px;color:#1b1f24} h1{font-size:22px;margin:0 0 12px}
+ input{font:inherit;padding:10px 12px;width:min(520px,100%);border:1px solid #9aa4b2;border-radius:8px;box-sizing:border-box}
+ table{border-collapse:collapse;width:100%;margin-top:14px} td,th{border-bottom:1px solid #dde1e7;padding:8px;text-align:left;vertical-align:top}
+ th{font-size:13px;color:#555} .fail{color:#c62828;font-weight:600} .meta{color:#555;font-size:13px}
+</style></head><body>
+<h1>Find a unit</h1>
+<input id="q" type="search" autofocus placeholder="Serial, model, unit number, grade, defect…"> <span id="n" class="meta"></span>
+<table><thead><tr><th>Tested</th><th>Model</th><th>Serial</th><th>Unit or order no.</th><th>Grade</th><th>Lock check</th><th>Failed tests</th><th>Defects</th><th>Tech</th><th></th></tr></thead><tbody>
+{% for u in units %}<tr><td>{{ u.tested }}</td><td>{{ u.model }}</td><td><b>{{ u.serial }}</b></td><td>{{ u.tag }}</td><td>{{ u.grade }}</td><td{% if u.lock == "Lock found" %} class="fail"{% endif %}>{{ u.lock }}</td>
+<td class="fail">{{ u.failed }}</td><td>{{ u.defects }}</td><td>{{ u.tech }}</td><td><a href="{{ u.file|urlencode }}">Open</a></td></tr>
+{% endfor %}</tbody></table>
+<script>
+const q=document.getElementById('q'),rows=[...document.querySelectorAll('tbody tr')];
+q.oninput=()=>{const w=q.value.toLowerCase().split(/\\s+/);let n=0;rows.forEach(r=>{const t=r.textContent.toLowerCase(),ok=w.every(x=>t.includes(x));r.hidden=!ok;n+=ok});
+document.getElementById('n').textContent=n+' of '+rows.length;};q.oninput();
+</script></body></html>"""
+_index = _env.from_string(INDEX)
+LOCKS = {"locked": "Lock found", "possible": "Possible lock", "managed": "Company management", "account": "Work or school account only",
+         "none": "No signs found"}
+
+
+def list_units(folder: str) -> list:
+    """One row for each saved report, newest first. Also finds reports from before units had their own folder."""
+    rows = []
+    for where, dirs, files in os.walk(folder):
+        if where == folder:
+            dirs[:] = [d for d in dirs if d != "SETTINGS"]
+        else:
+            dirs[:] = []
+        for name in files:
+            page = os.path.join(where, name[:-5] + ".html")
+            if not name.endswith(".json") or not os.path.exists(page):
+                continue
+            try:
+                with open(os.path.join(where, name), encoding="utf-8") as f:
+                    d = json.load(f)
+                dmi, grade, locks = d["system"]["dmi"], d.get("grade") or {}, d.get("locks") or {}
+                rows.append({"tested": d.get("when", ""), "model": dmi.get("product_name", ""), "serial": dmi.get("product_serial", ""),
+                             "tag": grade.get("tag", ""), "grade": grade.get("overall", ""), "lock": LOCKS.get(locks.get("verdict"), "Could not check"),
+                             "failed": ", ".join(r.get("label") or k for k, r in (d.get("results") or {}).items() if r.get("status") == "fail"),
+                             "defects": ", ".join(grade.get("defects") or []), "tech": grade.get("tech", ""),
+                             "file": os.path.relpath(page, folder).replace(os.sep, "/")})
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                continue                       # a damaged file must not stop the others
+    return sorted(rows, key=lambda r: r["tested"], reverse=True)
+
+
+def write_index(folder: str):
+    units = list_units(folder)
+    with open(os.path.join(folder, "FIND-A-UNIT.html"), "w", encoding="utf-8") as f:
+        f.write(_index.render(units=units))
+    with open(os.path.join(folder, "units.csv"), "w", encoding="utf-8-sig", newline="") as f:     # -sig: Excel needs it for accents
+        w = csv.DictWriter(f, ["tested", "model", "serial", "tag", "grade", "lock", "failed", "defects", "tech", "file"])
+        w.writeheader()
+        # A cell that starts like a formula would be run by Excel.
+        w.writerows({k: "'" + v if str(v)[:1] in "=+-@" and v else v for k, v in u.items()} for u in units)
+
+
 def save(payload: dict, system: dict, battery: dict, storage: dict, profile: dict, locks: dict = None):
     dmi = system.get("dmi", {})
     when = time.strftime("%Y-%m-%d %H:%M")
@@ -147,14 +219,17 @@ def save(payload: dict, system: dict, battery: dict, storage: dict, profile: dic
                         results=payload.get("results", {}), grade=payload.get("grade", {}), when=when, locks=locks,
                         components=[c for c in payload.get("components", []) if isinstance(c, dict)])
     target = find_target()
-    os.makedirs(target["dir"], exist_ok=True)
-    stem = f"{_safe(dmi.get('product_name'))}_{_safe(dmi.get('product_serial'))}_{time.strftime('%Y%m%d-%H%M%S')}"
-    path = os.path.join(target["dir"], stem + ".html")
+    unit = unit_name(dmi)
+    folder = os.path.join(target["dir"], unit)
+    os.makedirs(folder, exist_ok=True)
+    stem = f"{unit}_{time.strftime('%Y%m%d-%H%M%S')}"
+    path = os.path.join(folder, stem + ".html")
     with open(path, "w", encoding="utf-8") as f:
         f.write(html)
-    with open(os.path.join(target["dir"], stem + ".json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(folder, stem + ".json"), "w", encoding="utf-8") as f:
         json.dump({"when": when, "system": system, "battery": battery, "storage": storage, "locks": locks,
                    "profile": profile.get("id"), **payload}, f, indent=1, default=str)
+    write_index(target["dir"])
     if hasattr(os, "sync"):  # flush to the stick so pulling it out right after is safe
         os.sync()
-    return {"path": path, "file": stem + ".html", "where": target["where"], "persistent": target["persistent"]}
+    return {"path": path, "file": f"{unit}/{stem}.html", "where": target["where"], "persistent": target["persistent"]}

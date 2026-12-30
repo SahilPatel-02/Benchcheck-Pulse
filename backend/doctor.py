@@ -4,12 +4,13 @@ check()     a list of {title, status: ok | warn | bad, detail, fix, action}
 details()   the technical text behind it, for whoever is solving the problem
 save_log()  writes everything to the pen drive so it can be sent to someone
 """
+import json
 import os
 import time
 
 from . import report
-from .probes import audio, battery, radios, storage
-from .util import read, run
+from .probes import audio, battery, radios, storage, sysinfo
+from .util import live_medium_disk, read, run
 
 SERVICES = [("pulse", "Test program", "restart-app"), ("pulse-kiosk", "Dashboard", "restart-dashboard"),
             ("pulse-audio", "Sound system", "restart-sound")]
@@ -127,15 +128,52 @@ def _output(cmd):
     return (out or err or "").strip()
 
 
+def _drive_list() -> str:
+    """Every drive on the unit in one line each, with the pen drive named as such, and why an internal one is missing."""
+    try:
+        disks = json.loads(run(["lsblk", "-J", "-d", "-o", "NAME,SIZE,MODEL,TRAN,TYPE"], timeout=10)[1] or "{}").get("blockdevices", [])
+    except json.JSONDecodeError:
+        disks = []
+    pen, lines = live_medium_disk(), []
+    for d in disks:
+        if d.get("type") != "disk" or d["name"].startswith("zram"):        # the pen drive's own system image, and the small CD that some pen drives pretend to be
+            continue
+        what = "the Pulse pen drive" if d["name"] == pen else "on USB" if d.get("tran") == "usb" else "inside the unit"
+        lines.append(f"{(d.get('model') or 'Unknown').strip()}  {d.get('size', '')}  {what}  (/dev/{d['name']})")
+    found = storage.collect()
+    if not found["drives"]:
+        lines.append("\nNo drive inside the unit can be seen. " + found.get("hint", ""))
+    return "\n".join(lines)
+
+
+# Harmless lines that only hide the real ones: the browser looking for desktop services that a test system
+# does not have, and SanDisk's built-in "CD" on some pen drives.
+NOISE = ("dbus/", "dev sr0", "SGX disabled", "Failed to probe lspcon", "crashpad", "ssl_client_socket")
+
+
+def _lines(cmd) -> str:
+    return "\n".join([ln for ln in _output(cmd).splitlines() if ln != "-- No entries --" and not any(n in ln for n in NOISE)][-40:]) or "Nothing. That is good."
+
+
 def details() -> dict:
-    return {"sections": [{"title": t, "text": "\n".join(_output(c).splitlines()[-40:]) or "Nothing to show."} for t, c in DETAIL_COMMANDS]}
+    """The technical part of the Troubleshoot screen. Each section says in plain words what it is for."""
+    return {"sections": [
+        {"title": "Drives", "text": _drive_list(),
+         "note": "Use this when Storage finds nothing. It shows whether the drive is missing, or hidden by a BIOS setting."},
+        {"title": "Hardware errors", "text": _lines(DETAIL_COMMANDS[0][1]),
+         "note": "Faults the unit itself reported since it was switched on. \"I/O error\" with a drive name means a bad drive, "
+                 "\"usb ... error\" a bad port or cable, \"thermal\" overheating, \"Machine check\" a processor or memory fault."},
+        {"title": "Pulse messages", "text": _lines(DETAIL_COMMANDS[1][1]),
+         "note": "Only for problems with Pulse itself, such as a test that does not open. Save a support log and send it."},
+    ]}
 
 
 def save_log() -> dict:
     target = report.find_target()
-    folder = os.path.join(target["dir"], "LOGS")
+    unit = report.unit_name(sysinfo.dmi())
+    folder = os.path.join(target["dir"], unit)
     os.makedirs(folder, exist_ok=True)
-    name = f"support_{time.strftime('%Y%m%d-%H%M%S')}.txt"
+    name = f"{unit}_support_{time.strftime('%Y%m%d-%H%M%S')}.txt"
     with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
         for c in check()["checks"]:
             f.write(f"[{c['status']}] {c['title']}: {c['detail']} {c['fix']}\n")
@@ -145,4 +183,4 @@ def save_log() -> dict:
             f.write(f"\n\n===== SMART {d['name']}\n{_output(['smartctl', '-x', '/dev/' + d['name']])}\n")
     if hasattr(os, "sync"):
         os.sync()
-    return {"file": "LOGS/" + name, "where": target["where"], "persistent": target["persistent"]}
+    return {"file": f"{unit}/{name}", "where": target["where"], "persistent": target["persistent"]}

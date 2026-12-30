@@ -11,6 +11,9 @@ So the halves are joined where the kernel knows, USB-C sockets are taken off the
 number of plain ones, and the Tracker learns the rest by watching what appears at
 the same moment. The number of plain USB sockets stays an estimate: a technician
 can correct it, and the correction is kept for that model (see Settings).
+The BIOS can also be wrong the other way: a real socket marked as internal, or sockets
+wired through a hub inside the unit (docks and keyboard bases). A device that is plugged
+in anywhere while Pulse is running proves that there is a socket there (see other_places).
 Other connectors come from the graphics, network, sound and card-reader drivers.
 """
 import json
@@ -35,14 +38,14 @@ def _link(path: str) -> str:
         return ""
 
 
-# Makers of fingerprint readers and keyboard light controllers: always inside the unit
-INTERNAL_MAKERS = {"06cb", "138a", "27c6", "1c7a", "10a5", "147e", "08ff", "048d"}
+# Makers of fingerprint readers, keyboard light controllers, touch panels (056a) and GPS chips (1546): inside the unit
+INTERNAL_MAKERS = {"056a", "1546", "06cb", "138a", "27c6", "1c7a", "10a5", "147e", "08ff", "048d"}
 
 _built_in = set()   # ports whose device was there from the start and is part of the unit
 _looked = False
 
 
-CARD_READER_RE = re.compile(r"card ?reader|SD/MMC", re.I)
+CARD_READER_RE = re.compile(r"card ?reader|SD/MMC|\bCRW\b", re.I)
 
 
 def _is_touch_screen(interface: str) -> bool:
@@ -122,6 +125,48 @@ def usb_sockets() -> tuple:
     return sockets, uncertain
 
 
+def _interfaces(path: str) -> list:
+    """Class, subclass and protocol of each function, such as "080650" for a USB stick."""
+    return ["".join(read(f"{path}/{d}/{f}", "") or "" for f in ("bInterfaceClass", "bInterfaceSubClass", "bInterfaceProtocol"))
+            for d in listdir(path) if re.match(r"^\d+-[\d.]+:\d", d)]
+
+
+def other_places(sockets: list) -> list:
+    """Devices that are plugged in where the BIOS lists no socket. Same form as usb_sockets(), and also:
+
+    storage  it is a USB stick or drive
+    behind   ids of the places, nearest last, of the hubs it is connected through
+    """
+    root = "/sys/bus/usb/devices"
+    listed = {half: s["id"] for s in sockets for half in s["id"][4:].split("+")}
+    names = [d for d in listdir(root) if re.match(r"^\d+-[\d.]+$", d)]
+
+    def place(name):
+        """The id of the socket that the device `name` ("3-2" or "3-2.1") is in."""
+        if "." in name:
+            hub, n = name.rsplit(".", 1)
+            port, folder = f"{hub}-port{n}", f"{root}/{hub}/{hub}:1.0"
+        else:
+            bus, n = name.split("-")
+            port, folder = f"usb{bus}-port{n}", f"{root}/{bus}-0:1.0"
+        if port in listed:
+            return listed[port], folder, port
+        return "usb:" + "+".join(sorted(filter(None, {port, _link(f"{folder}/{port}/peer")}))), folder, port
+
+    out = {}
+    for name in names:
+        path = f"{root}/{name}"
+        sid, folder, port = place(name)
+        if port in listed or not exists(f"{path}/idVendor") or _is_built_in(path):
+            continue
+        parts = name.split(".")
+        out[sid] = {"id": sid, "main": (read_int(f"{path}/speed", 0) or 0) < 5000, "usb3": (read_int(f"{path}/speed", 0) or 0) >= 5000,
+                    "typec": _link(f"{folder}/{port}/connector"), "device": _device(path), "extra": True,
+                    "storage": any(c.startswith("08") for c in _interfaces(path)),
+                    "behind": [place(".".join(parts[:i]))[0] for i in range(1, len(parts))]}
+    return list(out.values())
+
+
 def typec_ports() -> dict:
     """{"port0": {"partner": something is plugged in, "charging": power comes in through it}}"""
     out = {}
@@ -137,7 +182,8 @@ def _device(path: str):
         return None
     speed = read(f"{path}/speed", "")
     return {"name": (read(f"{path}/product", "") or "USB device").strip(),
-            "speed": SPEED.get(speed, f"{speed} Mbps" if speed else ""), "maker": read(f"{path}/idVendor", "")}
+            "speed": SPEED.get(speed, f"{speed} Mbps" if speed else ""), "maker": read(f"{path}/idVendor", ""),
+            "hub": read(f"{path}/bDeviceClass", "") == "09"}
 
 
 def video_outputs(has_type_c: bool) -> list:
@@ -289,6 +335,8 @@ class Settings:
                 pass            # still used until the unit is switched off
 
 
+START_UP_S = 60         # built-in devices can take this long to show up after the unit is switched on
+REPLUG_S = 2.5          # out for at least this long counts as unplugged by hand
 TOGETHER_S = 3.0        # a USB-C plug and its USB device show up within this time of each other
 
 
@@ -317,7 +365,9 @@ class Tracker:
             self.links = {}                # USB socket id -> USB-C connector, learned
             self.same = {}                 # lone USB 3 half -> the socket it belongs to, learned
             self.since = {}                # what is plugged in now -> when it appeared (None: before we looked)
+            self.gone = {}                 # what was taken out -> (when, its "since")
             self.first = True
+            self.unproven = []             # names of devices that were there from the start in a place that may be internal
             self.jack = {"was_out": False, "in": 0}
 
     # ---- USB ----
@@ -325,14 +375,23 @@ class Tracker:
         now = time.monotonic() if now is None else now
         sockets, uncertain = usb_sockets()
         typec = typec_ports()
+        others = other_places(sockets)
+        starting = self.first or float((read("/proc/uptime", "") or "9999").split()[0]) < START_UP_S
         with self.lock:
-            here = {s["id"] for s in sockets if s["device"]} | {n for n, t in typec.items() if t["partner"]}
-            self.since = {k: v for k, v in self.since.items() if k in here}
-            for k in here:
-                self.since.setdefault(k, None if self.first else now)
+            here = {s["id"] for s in sockets + others if s["device"]} | {n for n, t in typec.items() if t["partner"]}
+            for k in [k for k in self.since if k not in here]:
+                self.gone[k] = (now, self.since.pop(k))
+            for k in here - set(self.since):
+                left, was = self.gone.get(k, (None, None))
+                # A built-in device that restarts itself is back at once. That is not somebody plugging it in.
+                blip = left is not None and was is None and now - left < REPLUG_S
+                self.since[k] = None if starting or blip else now
+            sockets = sockets + self._proven(others)
             self._learn(sockets, typec)
             self.first = False
             for s in sockets:
+                if s["device"] and s["device"]["hub"] and self.since.get(s["id"]) is None:
+                    continue                   # a hub that was there from the start may be part of the unit
                 if s["device"]:
                     self.worked[s["id"]] = f"{s['device']['name']} · {s['device']['speed']}"
             for n, t in typec.items():
@@ -341,6 +400,18 @@ class Tracker:
                 elif t["partner"]:
                     self.worked.setdefault(n, "Something was connected")
         return sockets, typec, uncertain
+
+    def _proven(self, others):
+        """The devices in unlisted places that are certainly in a socket: plugged in while we watched, or a USB stick."""
+        self.unproven, out = [], []
+        for o in others:
+            if any(self.since.get(hub) is not None for hub in o["behind"]):
+                continue                       # on a hub or dock that was plugged in: that is one socket, already counted
+            if self.since.get(o["id"]) is not None or o["id"] in self.worked or o["storage"]:
+                out.append(o)
+            elif not o["device"]["hub"]:
+                self.unproven.append(o["device"]["name"])
+        return out
 
     def _together(self, a, b):
         ta, tb = self.since.get(a), self.since.get(b)
@@ -372,8 +443,9 @@ class Tracker:
         """(cards, how many plain sockets we expect, the estimate)"""
         link = {s["id"]: s["typec"] or self.links.get(s["id"], "") for s in sockets}
         now = {s["id"]: s["device"] for s in sockets}
-        plain = [s for s in sockets if s["main"] and link[s["id"]] not in typec]
-        unplaced = [n for n in typec if not any(s["main"] and link[s["id"]] == n for s in sockets)]
+        listed = [s for s in sockets if not s.get("extra")]
+        plain = [s for s in listed if s["main"] and link[s["id"]] not in typec]
+        unplaced = [n for n in typec if not any(s["main"] and link[s["id"]] == n for s in listed)]
         guess = 1 if uncertain else max(0, len(plain) - len(unplaced))
         seen = [i for i in self.worked if i.startswith("usb:") and link.get(i, "") not in typec and i not in self.same]
         want = self.settings.get().get("usb", guess)
@@ -383,6 +455,8 @@ class Tracker:
             if i < len(seen):
                 on = bool(now.get(seen[i]))
                 card.update(now=on, ok=True, detail=("" if on else "Worked: ") + self.worked[seen[i]])
+            elif i - len(seen) < len(self.unproven):
+                card["detail"] = f"{self.unproven[i - len(seen)]} is connected. If it is in a USB port, take it out for 5 seconds and put it back in"
             cards.append(card)
         for i, (n, t) in enumerate(sorted(typec.items(), key=lambda x: int(x[0][4:]))):
             data = [k for k in self.worked if link.get(k) == n]

@@ -166,3 +166,113 @@ def test_a_network_chip_without_a_socket_is_reported(legion):
     put(legion, "/sys/bus/pci/devices/0000:06:00.0/class", "0x020000")
     port = next(p for p in ports.Tracker(interval=0).state()["ports"] if p["kind"] == "ethernet")
     assert port["manual"] and "Test it in Windows" in port["detail"]
+
+
+# ---- places the BIOS does not list as sockets ----
+def device(root, name, product="Stick", maker="0781", speed="480", cls="00", interface="080650"):
+    base = f"/sys/bus/usb/devices/{name}"
+    for f, v in (("idVendor", maker), ("product", product), ("speed", speed), ("bDeviceClass", cls)):
+        put(root, f"{base}/{f}", v)
+    for f, v in zip(("bInterfaceClass", "bInterfaceSubClass", "bInterfaceProtocol"), (interface[:2], interface[2:4], interface[4:])):
+        put(root, f"{base}/{name}:1.0/{f}", v)
+
+
+def unplug(root, name):
+    import shutil
+    shutil.rmtree(root / f"sys/bus/usb/devices/{name}")
+
+
+def works(t):
+    return [p["detail"] for p in t.state()["ports"] if p["kind"] == "usb" and p["ok"]]
+
+
+def test_a_real_socket_that_the_bios_calls_internal_can_be_tested(legion):
+    put(legion, "/sys/bus/usb/devices/1-0:1.0/usb1-port9/connect_type", "hardwired")
+    t = ports.Tracker(interval=0)
+    t.correct(usb=4)
+    t.poll(0)
+    assert works(t) == []
+    device(legion, "1-9", "Mouse", interface="030102")
+    t.poll(10)
+    got = t.state()
+    assert got["usb_count"] == 4 and len(works(t)) == 1 and works(t)[0].startswith("Mouse")
+
+
+def test_sockets_behind_a_hub_inside_the_unit_count_one_by_one(legion):
+    device(legion, "1-7", "Hub", "0424", cls="09", interface="090000")
+    t = ports.Tracker(interval=0)
+    t.poll(0)
+    assert works(t) == []                        # the hub itself is no socket
+    for n, at in ((1, 10), (2, 20)):
+        device(legion, f"1-7.{n}")
+        t.poll(at)
+        unplug(legion, f"1-7.{n}")
+        t.poll(at + 5)
+    assert len(works(t)) == 2
+
+
+def test_a_hub_inside_the_unit_on_a_listed_port(legion):
+    plug(legion, 1, 2, "Hub", "0424")
+    put(legion, "/sys/bus/usb/devices/1-0:1.0/usb1-port2/device/bDeviceClass", "09")
+    device(legion, "1-2", "Hub", "0424", cls="09", interface="090000")
+    t = ports.Tracker(interval=0)
+    t.poll(0)
+    assert works(t) == []
+    device(legion, "1-2.3")
+    t.poll(10)
+    assert len(works(t)) == 1
+
+
+def test_a_dock_plugged_into_an_unlisted_socket_is_one_port(legion):
+    t = ports.Tracker(interval=0)
+    t.poll(0)
+    device(legion, "1-9", "Dock", cls="09", interface="090000")
+    device(legion, "1-9.1")
+    device(legion, "1-9.2", "Mouse", interface="030102")
+    t.poll(10)
+    assert len(works(t)) == 1
+
+
+def test_what_was_there_from_the_start(legion):
+    device(legion, "1-9", "Receiver", interface="030101")       # may be inside the unit: ask for proof
+    device(legion, "1-10", "Pulse stick")                       # a USB stick is never built in
+    device(legion, "1-11", "Integrated Webcam", interface="0e0100")
+    t = ports.Tracker(interval=0)
+    t.poll(0)
+    cards = [p for p in t.state()["ports"] if p["kind"] == "usb"]
+    assert [p["ok"] for p in cards] == [True, False, False]
+    assert "Pulse stick" in cards[0]["detail"] and cards[1]["detail"].startswith("Receiver is connected")
+    unplug(legion, "1-9")
+    t.poll(10)
+    device(legion, "1-9", "Receiver", interface="030101")       # back at once: a device that restarted itself
+    t.poll(11)
+    assert len(works(t)) == 1
+    unplug(legion, "1-9")
+    t.poll(20)
+    device(legion, "1-9", "Receiver", interface="030101")
+    t.poll(26)
+    assert len(works(t)) == 2
+
+
+def test_a_toughbook_cf54(legion, monkeypatch):
+    """From the logs of a real CF-54-3: one listed socket, two behind a hub the BIOS calls internal, with the GPS on that hub too."""
+    import shutil
+    shutil.rmtree(legion / "sys/class/typec")
+    for n in range(2, 6):
+        shutil.rmtree(legion / f"sys/bus/usb/devices/1-0:1.0/usb1-port{n}")
+    shutil.rmtree(legion / "sys/bus/usb/devices/2-0:1.0/usb2-port4")
+    device(legion, "1-4", "Hub", "0424", cls="09", interface="090000")
+    device(legion, "2-4", "Hub", "0424", speed="5000", cls="09", interface="090000")
+    device(legion, "1-4.3", "u-blox 8", "1546", interface="020201")
+    device(legion, "1-5", "MultiTouch Sensor", "056a", interface="030000")
+    device(legion, "1-4.2", "Cruzer")
+    t = ports.Tracker(interval=0)
+    t.correct(usb=3)
+    t.poll(0)
+    got = [p for p in t.state()["ports"] if p["kind"] == "usb"]
+    assert [p["ok"] for p in got] == [True, False, False] and got[1]["detail"] == "Plug a USB stick in"
+    device(legion, "1-1", "Mouse", interface="030102")
+    put(legion, "/sys/bus/usb/devices/1-0:1.0/usb1-port1/device/idVendor", "046d")
+    device(legion, "1-4.1", "Keyboard", interface="030101")
+    t.poll(10)
+    assert len(works(t)) == 3

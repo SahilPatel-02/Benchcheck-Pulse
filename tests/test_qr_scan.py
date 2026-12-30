@@ -77,4 +77,4 @@ def test_scanned_parts_are_saved_in_the_report(tmp_path, monkeypatch):
     html = (tmp_path / r["file"]).read_text(encoding="utf-8")
     assert "ABC123456" in html and "M471A1K43" in html and "BAT-1" in html
     assert "<b>x</b>" not in html and "&lt;b&gt;x&lt;/b&gt;" in html          # label text is escaped
-    assert json.loads(next(tmp_path.glob("*.json")).read_text())["components"][0]["sn"] == "ABC123456"
+    assert json.loads(next(tmp_path.rglob("*.json")).read_text())["components"][0]["sn"] == "ABC123456"

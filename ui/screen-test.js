@@ -12,17 +12,16 @@ const SCREEN_COLOURS = [
   { bg: '#404040', name: 'Dark grey', look: 'Burn marks that did not show on the lighter grey, and bright patches.' },
 ];
 
+// Calm pictures: a mark, dot or tint stands out on a smooth area and hides in a busy one.
 const SCREEN_PICTURES = [
-  { img: 'scenes/desert.jpg', name: 'Desert', look: 'Burn marks, lines and blemishes in the smooth sky and sand.' },
-  { img: 'scenes/mountains.jpg', name: 'Snow', look: 'A yellow tint in the snow, and marks in the blue sky.' },
-  { img: 'scenes/city.jpg', name: 'City', look: 'Stuck dots and bright patches in the dark water.' },
-  { img: 'scenes/green-hills.jpg', name: 'Hills', look: 'Dull or faded areas where a burn mark sits.' },
-  { img: 'scenes/flowers.jpg', name: 'Flowers', look: 'Washed-out blue, and bright patches in the dark background.' },
-  { img: 'scenes/sunset.jpg', name: 'Sunset', look: 'Steps or stripes in the soft sky. It should fade smoothly.' },
-  { img: 'scenes/colosseum.jpg', name: 'Rome', look: 'Marks and lines in the sky, and lost detail in the stone.' },
-  { img: 'scenes/otter.jpg', name: 'Otter', look: 'Fur should look natural, not pink, green or yellow.' },
-  { img: 'scenes/spiral.jpg', name: 'Spiral', look: 'Any colour at all: this picture has none, so a tint is a fault.' },
-  { img: 'scenes/saturn.jpg', name: 'Saturn', look: 'Light leaking from the edges and corners into the black.' },
+  { img: 'scenes/fog.jpg', name: 'Fog', look: 'Nearly white. Look for a yellow tint, dark blemishes and dead dots.' },
+  { img: 'scenes/pale-sky.jpg', name: 'Pale sky', look: 'Look for dark spots and cloudy patches in the soft sky around the bird.' },
+  { img: 'scenes/mountains.jpg', name: 'Snow', look: 'The snow should be white. Yellow snow means a yellow screen.' },
+  { img: 'scenes/desert.jpg', name: 'Desert', look: 'Look for lines and burn marks in the smooth blue sky and orange sand.' },
+  { img: 'scenes/dawn.jpg', name: 'Soft grey', look: 'Best for burn: look for the outline of a taskbar, icons or a window.' },
+  { img: 'scenes/dusk.jpg', name: 'Dusk', look: 'Look for faded or dull patches in the purple and blue sky.' },
+  { img: 'scenes/night.jpg', name: 'Night', look: 'Look for bright dots and light patches in the dark sky.' },
+  { img: 'scenes/saturn.jpg', name: 'Saturn', look: 'Mostly black. Look for light leaking in from the edges and corners.' },
 ];
 
 const stepBackground = (s) => s.bg || `#000 center/cover no-repeat url(${s.img})`;
@@ -50,14 +49,19 @@ function fullScreen(onKey, onTap) {
 // Auto moves on by itself every few seconds.
 const AUTO_SECONDS = 4;
 function runScreenSteps(steps, start = 0) {
-  let i = start, auto = null;
+  let i = start, auto = null, flipped = false;
+  const view = h('div', { class: 'scrview' });
   const go = (d) => { i = Math.max(0, i + d); if (i >= steps.length) finish(); else show(); };
   const layer = fullScreen((k) => {
     if (k === 'Escape') finish();
+    else if (k.toLowerCase() === 'f' && steps[i].img) flip();
     else if (k === 'ArrowLeft' || k === 'Backspace') go(-1);
     else go(1);
   }, () => go(1));
   const finish = () => { clearInterval(auto); layer.close(); };
+  layer.el.prepend(view);
+  const flip = () => { flipped = !flipped; view.classList.toggle('flipped', flipped); layer.wake(); };
+  const flipBtn = h('button', { onclick: flip, title: 'A fault stays where it is. A part of the picture moves to the other side.' }, 'Flip');
   const name = h('b'), look = h('span', { class: 'look' }), count = h('span', { class: 'count' });
   const autoBtn = h('button', { onclick: () => {
     if (auto) { clearInterval(auto); auto = null; } else auto = setInterval(() => go(1), AUTO_SECONDS * 1000);
@@ -65,9 +69,9 @@ function runScreenSteps(steps, start = 0) {
   } }, 'Auto');
   layer.bar.append(h('button', { onclick: () => go(-1), title: 'Back' }, '‹'),
     h('div', { class: 'scrtext' }, h('div', {}, name, count), look),
-    h('button', { onclick: () => go(1), title: 'Next' }, '›'), autoBtn, h('button', { onclick: finish }, 'Close'));
+    h('button', { onclick: () => go(1), title: 'Next' }, '›'), steps[0].img ? flipBtn : '', autoBtn, h('button', { onclick: finish }, 'Close'));
   const show = () => {
-    layer.el.style.background = stepBackground(steps[i]);
+    view.style.background = stepBackground(steps[i]);
     name.textContent = steps[i].name;
     look.textContent = steps[i].look;
     count.textContent = `${i + 1} of ${steps.length}`;
@@ -76,7 +80,7 @@ function runScreenSteps(steps, start = 0) {
   show();
 }
 
-// ---------------- Burn tool: moving colours, then one look at plain grey ----------------
+// ---------------- Burn tool: moving colours, then a look at light and dark grey ----------------
 const BURN_SPEEDS = [30, 60, 120, 240, 360, 480, 720, 960, 1440, 1920];      // screen pixels a second
 
 // done(kind): 'Temporary burn', 'Permanent burn', '' for no mark, or null when closed without an answer.
@@ -127,8 +131,11 @@ function runBurnTool(done) {
   const check = () => {
     st.checking = true;
     moving.hidden = true;
-    layer.el.style.background = '#808080';
-    layer.bar.replaceChildren(h('div', { class: 'brow' }, h('div', { class: 'scrtext' }, h('b', {}, 'Is the mark still there?'), h('div', { class: 'look' }, 'Look at the same spot on this plain grey.')),
+    const greys = [['#b8b8b8', 'Light grey'], ['#383838', 'Dark grey']].map(([bg, label]) => h('button', { onclick: () => use(bg) }, label));
+    const use = (bg) => { layer.el.style.background = bg; greys.forEach((b, i) => b.classList.toggle('on', (i === 0) === (bg === '#b8b8b8'))); layer.wake(); };
+    use('#b8b8b8');
+    layer.bar.replaceChildren(h('div', { class: 'brow' }, h('div', { class: 'scrtext' }, h('b', {}, 'Is the mark still there?'), h('div', { class: 'look' }, 'Look at the same spot on both greys.')),
+      h('div', { class: 'seg' }, greys),
       h('button', { onclick: () => finish('Temporary burn') }, 'Gone or lighter'), h('button', { onclick: () => finish('Permanent burn') }, 'Still there'),
       h('button', { onclick: () => finish('') }, 'Never had one'), h('button', { onclick: run }, 'Run again'), h('button', { onclick: () => finish(null) }, '✕ Close')));
     layer.wake();

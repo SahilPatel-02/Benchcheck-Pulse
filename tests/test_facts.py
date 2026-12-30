@@ -66,3 +66,11 @@ def test_sound_chip_is_not_the_hdmi_one(sysroot):
 def test_cores_and_threads(sysroot):
     sysroot({"/proc/cpuinfo": "\n\n".join(f"processor : {i}\nmodel name : X\nphysical id : 0\ncore id : {i // 2}" for i in range(4))})
     assert sysinfo.cpu() == {"model": "X", "threads": 4, "cores": 2}
+
+
+def test_panel_type_comes_from_the_model_number_or_not_at_all():
+    known = {"LP140WF6-SPD4": "IPS", "M140NWF5 R3": "IPS", "B156HAN02.1": "IPS", "NE160QDM-NZ1": "IPS", "N161HCA-EA3": "IPS",
+             "B140HTN02.0": "TN", "LP156WH3-TLS1": "TN", "N156HGA-EA3": "TN", "NT156FHM-N41": "TN", "ATNA60CL10-0": "OLED",
+             "VVX12T041N00": "", "LQ156M1JW01": "", "MNE007QS3-6": "", "DELL": "", "": ""}
+    assert {k: edid.panel_type(k) for k in known} == known
+    assert edid.panel_type("7VHVV B156HAN02.1") == "IPS" and edid.parse(screen())["type"] == "IPS"
